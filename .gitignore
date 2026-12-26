@@ -44,5 +44,5 @@ Thumbs.db
 publish/
 Releases/
 
-## Paket uji kedua dari ci/test-package.ps1 (DA-09) — tidak pernah di-commit
+## Paket uji lain dari ci/test-package.ps1 (DA-09) — tidak pernah di-commit
 Releases-*/

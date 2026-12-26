@@ -16,6 +16,8 @@
 #   -OutputDir Releases-next        folder hasil selain Releases (dua paket uji berdampingan)
 #   -StampVersion                   paket UJI: versi assembly ikut -Version tanpa mengubah vbproj.
 #                                   JANGAN dipakai untuk rilis: versi rilis = <Version> di vbproj (aturan mutlak 5).
+# -Version paket UJI boleh berakhiran pra-rilis (mis. 1.6.0-test.42.1): menurut aturan SemVer lebih RENDAH dari
+# rilis bernomor sama, sehingga rilis sungguhan menggantikan paket uji dengan sendirinya. Rilis: selalu X.Y.Z polos.
 # Contoh paket uji "versi berikutnya" untuk menguji pembaruan tanpa rilis: lihat ci\test-package.ps1.
 
 param(
@@ -36,7 +38,8 @@ if ($StampVersion) {
     $publishArgs += "-p:Version=$Version"
 } else {
     $declared = [regex]::Match((Get-Content $proj -Raw), '<Version>([^<]+)</Version>').Groups[1].Value
-    if ($declared -ne $Version) {
+    # Akhiran pra-rilis paket uji (-test.N.M) tidak dihitung: yang dibandingkan angka X.Y.Z-nya.
+    if ($declared -ne ($Version -split '-', 2)[0]) {
         Write-Warning "Versi paket $Version tidak sama dengan <Version> $declared di vbproj (aturan mutlak 5). /health akan melaporkan $declared."
     }
 }

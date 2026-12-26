@@ -95,7 +95,7 @@ ci/smoke.ps1             → smoke di runner Windows (lihat §CI)
 ci/SchemaGateTests/      → uji fungsi murni tanpa printer (schema, layout v2, jendela Status, syarat pasang pembaruan) + daftar proses sungguhan di Windows
 ci/UpdateGateNet48Tests/ → uji syarat pasang pembaruan yang sama (berkas dibagi) di .NET Framework 4.8, runtime agen; hanya di Windows
 ci/install-vpk.ps1       → pasang CLI `vpk` pada versi paket NuGet Velopack di vbproj (satu tempat versi)
-ci/test-package.ps1      → paket UJI tanpa rilis: dua versi berurutan lewat pack.ps1 (lihat §CI)
+ci/test-package.ps1      → paket UJI tanpa rilis: tiga paket berversi pra-rilis lewat pack.ps1 (lihat §CI)
 docs/                    → RELEASE.md (ceklis), release-journal.md
 pack.ps1                 → bangun installer + paket update (Velopack); parameter judul/proyek tambahan/folder hasil untuk paket uji
 printers.example.json    → contoh peta peran → printer
@@ -245,18 +245,30 @@ pembaruan di .NET Framework 4.8, runtime agen) → `ci/smoke.ps1`: jalankan exe 
 menambah: `waiting_printer`/`WAITING_CABLE` + `/setup/cancel` (resep uji `TEST-LABEL`), auto-map dua tahap conflict/applied
 (`TEST-EXISTING` = antrean printer virtual), label QR tanpa QRLABEL → `warning`. **Merah = tidak boleh dirilis.**
 
-**Paket uji tanpa rilis** (job `test-package`, DA-09 papan `board-desktop-app`): tiap PR menjalankan `ci/test-package.ps1`,
-yang memanggil `pack.ps1` yang sama dengan alur rilis dan menyimpan hasilnya sebagai **berkas hasil run** — bukan rilis,
-pre-release, atau tag (job itu tidak punya izin menulis ke repo). Dua paket berurutan dari cabang yang sama:
+**Paket uji tanpa rilis** (job `test-package`, DA-09 papan `board-desktop-app`): tiap PR dari cabang repo ini menjalankan
+`ci/test-package.ps1`, yang memanggil `pack.ps1` yang sama dengan alur rilis dan menyimpan hasilnya sebagai **berkas
+hasil run** — bukan rilis, pre-release, atau tag (job itu tidak punya izin menulis ke repo). Tiga paket dari cabang yang
+sama. Isi programnya sama (kode cabang; `/health` melaporkan `<Version>` vbproj); yang berbeda **versi paket**, yaitu yang
+dibandingkan Velopack. `N` = nomor run CI.
 
-| Berkas hasil run | Isi | Kegunaan |
+| Berkas hasil run | Versi paket | Kegunaan |
 |---|---|---|
-| `test-package-X.Y.Z` | `Releases\` versi `<Version>` vbproj (perintah pack sama dengan rilis) | pasang baru (`Setup.exe`), atau paket penuh `.nupkg` untuk ditaruh di `packages\` agen lama |
-| `test-package-next-X.Y.(Z+1)` | `Releases-next\` versi percobaan berikutnya; versi assembly dicap (`-StampVersion`), vbproj tidak diubah | sumber pembaruan uji lewat `GAMA_AGENT_UPDATE_URL`: "dari versi baru ke versi berikutnya" tanpa promosi |
+| `test-package-X.Y.Z-test.N.1` (`Releases\`) | `X.Y.Z-test.N.1` | pasang baru (`Setup.exe`), atau paket penuh `.nupkg` untuk ditaruh di `packages\` agen lama |
+| `test-package-next-X.Y.Z-test.N.2` (`Releases-next\`) | `X.Y.Z-test.N.2` | sumber pembaruan uji lewat `GAMA_AGENT_UPDATE_URL`: "dari versi baru ke versi berikutnya" tanpa promosi |
+| `test-package-github-path-0.0.1-test.N.0` (`Releases-github-path\`) | `0.0.1-test.N.0` | jalur yang dipakai toko, tanpa rilis apa pun: dipasang TANPA variabel, agen berkode baru memeriksa GitHub Releases, mengunduh rilis penuh terbaru, dan memasangnya lewat pintu pasang baru. Sesudahnya komputer itu berisi rilis resmi terbaru |
 
-Ambil dengan `gh run download <id-run> -n test-package-X.Y.Z`. Versi lain: Actions → **ci** → Run workflow dengan
-`test_version=X.Y.Z` (satu paket, versi dicap), atau di Windows `.\ci\test-package.ps1 -Version X.Y.Z`. Paket uji tidak
-pernah diunggah sebagai rilis: versi percobaan tidak tercatat di jurnal rilis.
+Versi paket uji berakhiran pra-rilis dengan sengaja: menurut aturan SemVer `X.Y.Z-test.N.M` lebih **rendah** dari `X.Y.Z`,
+jadi komputer yang pernah dipasangi paket uji tidak tertahan di kode cabang — rilis `X.Y.Z` sungguhan menggantikannya
+dengan sendirinya — dan paket dari run yang lebih baru lebih tinggi dari paket run sebelumnya. Karena isi programnya
+sama, `/health` tidak membedakan ketiganya; bukti bahwa pembaruan terpasang dibaca dari `velopack_GamaPrintAgent.log`
+dan log agen.
+
+Ambil dengan `gh run download <id-run> -n <nama berkas hasil run>`, **hanya dari run milik cabang repo ini** (job ini
+tidak berjalan untuk PR dari fork; installer dari run lain bukan installer resmi). Versi persis: Actions → **ci** → Run
+workflow dengan `test_version=X.Y.Z` (satu paket, versi assembly dicap), atau di Windows
+`.\ci\test-package.ps1 -Version X.Y.Z`. Versi polos seperti itu TIDAK tergantikan oleh rilis bernomor sama: komputer
+yang memasangnya wajib dikembalikan ke simpanan bersih sebelum dipakai membuktikan rilis. Paket uji tidak pernah diunggah
+sebagai rilis: versi percobaan tidak tercatat di jurnal rilis.
 
 ## Rilis (pemilik memutuskan; sejak 1.3.0 dibangun otomatis)
 

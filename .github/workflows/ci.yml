@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       test_version:
-        description: "Paket UJI versi X.Y.Z (bukan rilis). Kosong = versi vbproj + versi percobaan berikutnya"
+        description: "Paket UJI versi X.Y.Z persis (bukan rilis). Kosong = tiga paket pra-rilis X.Y.Z-test.N.* dari versi vbproj"
         required: false
         default: ""
 jobs:
@@ -79,14 +79,17 @@ jobs:
           if-no-files-found: ignore
 
   # DA-09 (papan gamapos-go-2 board-desktop-app): paket uji TANPA rilis. pack.ps1 yang sama
-  # dengan alur rilis dijalankan di tiap PR; isi Releases\ disimpan sebagai berkas hasil run
-  # (diambil dengan `gh run download`), BUKAN sebagai rilis/pre-release GitHub. Dua paket
-  # berurutan (versi vbproj + versi percobaan berikutnya) supaya pembaruan "dari versi baru ke
-  # versi berikutnya" bisa diuji di mesin uji tanpa promosi. Job ini tidak punya izin menulis
+  # dengan alur rilis dijalankan di tiap PR; hasilnya disimpan sebagai berkas hasil run
+  # (diambil dengan `gh run download`), BUKAN sebagai rilis/pre-release GitHub. Tiga paket
+  # berversi pra-rilis (ci/test-package.ps1): pasang baru, "versi berikutnya", dan paket di
+  # bawah semua rilis untuk menguji jalur GitHub Releases. Job ini tidak punya izin menulis
   # ke repo, jadi tidak bisa membuat rilis atau tag.
+  # Tidak berjalan untuk PR dari fork: installer hasil kode di luar repo ini tidak boleh
+  # tersimpan sebagai berkas hasil run repo resmi dengan nama yang sama.
   test-package:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -116,5 +119,13 @@ jobs:
         with:
           name: test-package-next-${{ steps.pack.outputs.next_version }}
           path: Releases-next/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Simpan paket uji jalur GitHub Releases
+        if: steps.pack.outputs.github_path_version != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-package-github-path-${{ steps.pack.outputs.github_path_version }}
+          path: Releases-github-path/
           if-no-files-found: error
           retention-days: 30
