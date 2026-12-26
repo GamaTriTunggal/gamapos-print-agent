@@ -3,9 +3,9 @@
 # endpoint, memutar semua fixtures ke POST /print dengan semua peran dipetakan ke printer virtual
 # berport berkas, menguji katalog resep bertanda tangan (PR-12: sah/diubah/rusak/non-loopback),
 # kode galat pemasangan terstruktur, /print/test per peran, state waiting_printer + /setup/cancel,
-# auto-map dua tahap (conflict/applied), label QR tanpa peran QRLABEL (warning), dan pemulihan
-# printers.json dari salinannya sesudah agen dimatikan dan berkasnya dihapus (DA-45), lalu mematikan
-# proses. Exit 1 bila ada yang meleset.
+# auto-map dua tahap (conflict/applied), label QR tanpa peran QRLABEL (warning), salinan printers.json
+# yang ikut berubah tiap pemetaan disimpan (DA-45), dan pemulihan printers.json dari salinannya sesudah
+# agen dimatikan dan berkasnya dihapus (DA-45), lalu mematikan proses. Exit 1 bila ada yang meleset.
 #
 # Pakai lokal (PowerShell, Windows): .\ci\smoke.ps1 -Exe .\src\SpikeTransport\bin\Release\net48\GamaPrintAgent.SpikeTransport.exe
 param(
@@ -53,6 +53,14 @@ try {
 $dataDir = Join-Path $env:LOCALAPPDATA "GamaPrintAgent"
 New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
 @{ CASHIER = $vp; DELIVERY = $vp; QRLABEL = $vp; REPORT = $vp } | ConvertTo-Json | Set-Content (Join-Path $dataDir "printers.json") -Encoding UTF8
+# DA-45: salinan printers.json di luar folder pemasangan. Agen menyalin printers.json di atas ke sini
+# SAAT MENYALA, jadi sejak awal salinan memuat keempat peran = printer virtual. Karena itu "salinan
+# memuat peran X" saja bukan bukti bahwa sebuah SIMPAN memperbaruinya: langkah 15 dan 17 selalu
+# memeriksa PERUBAHAN isi salinan (peran yang hilang, lalu muncul lagi).
+$bakFile = Join-Path (Join-Path $env:APPDATA "GamaPrintAgent") "printers.backup.json"
+function Read-ConfigBackup() {
+    try { return (Get-Content $bakFile -Raw -ErrorAction Stop | ConvertFrom-Json) } catch { return $null }
+}
 
 # 1b) PR-12: server statis katalog uji (fixtures/catalog, ditandatangani kunci pemilik; versi 0) di
 #     loopback :9112 — python bawaan runner. Agent diarahkan ke sana lewat env (override HANYA loopback).
@@ -264,9 +272,15 @@ try {
         if ($pr1.roles.REPORT -ne $pdfName) { Fail "conflict menimpa peta: REPORT=$($pr1.roles.REPORT)" } else { Ok "conflict: peta REPORT tidak ditimpa" }
         $body = @{ CASHIER = $vp; DELIVERY = $vp; QRLABEL = $vp } | ConvertTo-Json
         Invoke-RestMethod "$base/printers/config" -Method Post -ContentType "application/json" -Body $body -TimeoutSec 10 | Out-Null
+        # DA-45: simpan tanpa REPORT membuang REPORT dari salinan (Printers.SaveConfig) ...
+        $bak = Read-ConfigBackup
+        if ($null -eq $bak -or $bak.CASHIER -ne $vp -or ($bak.PSObject.Properties.Name -contains "REPORT")) { Fail "salinan pemetaan tidak ikut berubah saat simpan tanpa REPORT ($bakFile)" } else { Ok "simpan tanpa REPORT -> salinan di %APPDATA% kehilangan REPORT" }
         $c2 = Invoke-SetupExisting
         $pr2 = Invoke-RestMethod "$base/printers" -TimeoutSec 5
         if ($c2.state -ne "done" -or $c2.mapping -ne "applied" -or $pr2.roles.REPORT -ne $vp) { Fail "TEST-EXISTING applied (REPORT kosong): $($c2 | ConvertTo-Json -Compress) REPORT=$($pr2.roles.REPORT)" } else { Ok "TEST-EXISTING (REPORT kosong) -> applied, REPORT=$vp" }
+        # ... sehingga hanya auto-map (Printers.SetRole) yang bisa mengembalikan REPORT ke salinan.
+        $bak = Read-ConfigBackup
+        if ($null -eq $bak -or $bak.REPORT -ne $vp -or $bak.CASHIER -ne $vp) { Fail "salinan pemetaan tidak ikut ditulis saat auto-map REPORT ($bakFile)" } else { Ok "auto-map REPORT -> salinan di %APPDATA% ikut ditulis" }
         $c3 = Invoke-SetupExisting
         if ($c3.state -ne "done" -or $c3.mapping -ne "applied" -or $null -ne $c3.waiting -or $null -ne $c3.warning) { Fail "TEST-EXISTING applied (REPORT sama): $($c3 | ConvertTo-Json -Compress)" } else { Ok "TEST-EXISTING (REPORT sama) -> applied, tanpa menunggu" }
     }
@@ -298,16 +312,22 @@ try {
     #     %LOCALAPPDATA%\GamaPrintAgent (termasuk printers.json), tetapi tidak folder %APPDATA% itu.
     #     Ditiru di sini tanpa Setup.exe: simpan pemetaan (salinan ikut ditulis) -> matikan agen -> hapus
     #     printers.json -> nyalakan lagi -> keempat peran pulih sebelum agen melayani + baris log "Config: ".
+    #     Salinan sudah memuat keempat peran sejak agen menyala (lihat $bakFile di atas), jadi "ikut ditulis"
+    #     dibuktikan dengan PERUBAHAN: simpan tanpa QRLABEL -> salinan kehilangan QRLABEL; simpan empat
+    #     peran -> QRLABEL ada lagi di salinan.
     #     Langkah TERAKHIR: sesudah ini $proc adalah agen yang dinyalakan kedua.
     if ($hasPdf) {
         $cfgFile = Join-Path $dataDir "printers.json"
-        $bakFile = Join-Path (Join-Path $env:APPDATA "GamaPrintAgent") "printers.backup.json"
+        $body = @{ CASHIER = $vp; DELIVERY = $vp; REPORT = $vp } | ConvertTo-Json
+        $sv = Invoke-RestMethod "$base/printers/config" -Method Post -ContentType "application/json" -Body $body -TimeoutSec 10
+        if ($sv.ok -ne $true) { Fail "simpan pemetaan tanpa QRLABEL sebelum uji salinan: $($sv | ConvertTo-Json -Compress)" }
+        $bak = Read-ConfigBackup
+        if ($null -eq $bak -or $bak.CASHIER -ne $vp -or ($bak.PSObject.Properties.Name -contains "QRLABEL")) { Fail "salinan pemetaan tidak ikut berubah saat simpan tanpa QRLABEL ($bakFile)" } else { Ok "simpan tanpa QRLABEL -> salinan di %APPDATA% kehilangan QRLABEL" }
         $body = @{ CASHIER = $vp; DELIVERY = $vp; QRLABEL = $vp; REPORT = $vp } | ConvertTo-Json
         $sv = Invoke-RestMethod "$base/printers/config" -Method Post -ContentType "application/json" -Body $body -TimeoutSec 10
         if ($sv.ok -ne $true) { Fail "simpan pemetaan sebelum uji salinan: $($sv | ConvertTo-Json -Compress)" }
-        $bak = $null
-        try { $bak = Get-Content $bakFile -Raw -ErrorAction Stop | ConvertFrom-Json } catch {}
-        if ($null -eq $bak -or $bak.CASHIER -ne $vp -or $bak.REPORT -ne $vp) { Fail "salinan pemetaan tidak ditulis saat simpan ($bakFile)" } else { Ok "simpan pemetaan -> salinan di %APPDATA% ikut ditulis" }
+        $bak = Read-ConfigBackup
+        if ($null -eq $bak -or $bak.CASHIER -ne $vp -or $bak.REPORT -ne $vp -or $bak.QRLABEL -ne $vp) { Fail "salinan pemetaan tidak ditulis saat simpan ($bakFile)" } else { Ok "simpan empat peran -> salinan di %APPDATA% ikut ditulis (QRLABEL ada lagi)" }
 
         if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
         $proc.WaitForExit(15000) | Out-Null

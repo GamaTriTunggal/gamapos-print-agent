@@ -200,8 +200,17 @@ pun. Sejak 1.6.0 pemetaan printer bertahan lewat salinannya; letak `printers.jso
   `diperbarui`, `GAGAL …` dengan jenis + kode galat saja).
 - Yang TIDAK disalin dan ikut hilang saat `Setup.exe` dijalankan di atas agen terpasang: `logs\`, `jobs\`, `setup\`,
   `catalog\` (agen kembali ke benih lalu menyegarkan dari server), `debug.flag`, dan penanda pemulihan printer default.
-- `Setup.exe` 1.6.0 di atas agen **1.5.1 ke bawah** tidak bisa memulihkan: agen lama belum pernah menulis salinan. Agen
-  yang naik ke 1.6.0 lewat pembaruan otomatis menulis salinannya saat pertama menyala.
+- `Setup.exe` 1.6.0 di atas agen **1.5.1 ke bawah** tidak bisa memulihkan bila komputer itu belum pernah menjalankan
+  1.6.0 ke atas: agen lama tidak pernah menulis salinan. Agen yang naik ke 1.6.0 lewat pembaruan otomatis menulis
+  salinannya saat pertama menyala. Bila komputer itu PERNAH menjalankan 1.6.0 ke atas (lalu diturunkan dengan `Setup.exe`
+  1.5.1), salinan lama dari masa itu yang dipulihkan, bukan pemetaan yang dibuat selama 1.5.1; karena itu turun ke 1.5.1
+  disertai menghapus `printers.backup.json`.
+- Salinan dipulihkan apa adanya, tanpa dicocokkan dengan printer yang terpasang (`%APPDATA%` = folder Roaming). Salinan
+  dari komputer lain atau dari printer yang sudah dilepas membuat cetak peran itu DITOLAK (`PRINTER_NOT_FOUND`; label QR:
+  `Printer QRLABEL … tidak ditemukan`) sampai dipetakan ulang di Pengaturan → Printer — bukan jatuh ke printer default
+  Windows seperti peran yang tidak dipetakan.
+- `printers.json` yang ada tetapi kosong atau rusak tetap "menang": saat agen menyala isinya disalin ke salinan, sehingga
+  salinan yang masih baik ikut hilang (rincian dan alasannya: `docs/RELEASE.md` §Hal yang diketahui).
 - Mengosongkan pemetaan dengan sengaja = simpan semua peran kosong (`POST /printers/config`; salinan ikut kosong dan
   tidak dipulihkan). Menghapus `printers.json` dengan tangan saja tidak cukup: salinan memulihkannya saat agen menyala
   berikutnya; hapus kedua berkas. Salinan bertahan lintas uninstall, seperti `device-id`.
@@ -273,10 +282,13 @@ pembaruan di .NET Framework 4.8, runtime agen) → `ci/smoke.ps1`: jalankan exe 
 `/printers`, `/setup/status`, `/print/test`, katalog uji (sah/diubah/rusak), lalu putar 17 fixture ke `POST /print` dengan
 `printers.json` yang memetakan semua peran ke printer virtual "Generic / Text Only" berport berkas (tanpa dialog); 1.2.0
 menambah: `waiting_printer`/`WAITING_CABLE` + `/setup/cancel` (resep uji `TEST-LABEL`), auto-map dua tahap conflict/applied
-(`TEST-EXISTING` = antrean printer virtual), label QR tanpa QRLABEL → `warning`; 1.6.0 menambah langkah 17 (DA-45): simpan
-pemetaan → salinan di `%APPDATA%` ada → agen dimatikan, `printers.json` dihapus, agen dinyalakan lagi → keempat peran pulih
-dan log memuat baris `Config: … dipulihkan dari salinan`. Itu meniru folder data yang dikosongkan, bukan `Setup.exe`
-sungguhan (bukti mesin uji: `docs/RELEASE.md`). **Merah = tidak boleh dirilis.**
+(`TEST-EXISTING` = antrean printer virtual), label QR tanpa QRLABEL → `warning`; 1.6.0 menambah (DA-45): salinan di
+`%APPDATA%` harus BERUBAH tiap pemetaan disimpan — langkah 15: simpan tanpa REPORT → salinan kehilangan REPORT, auto-map →
+REPORT ada lagi di salinan; langkah 17: simpan tanpa QRLABEL → salinan kehilangan QRLABEL, simpan empat peran → ada lagi
+(salinan sudah memuat keempat peran sejak agen menyala, jadi "ada" saja bukan bukti) — lalu agen dimatikan,
+`printers.json` dihapus, agen dinyalakan lagi → keempat peran pulih dan log memuat baris `Config: … dipulihkan dari
+salinan`. Itu meniru folder data yang dikosongkan, bukan `Setup.exe` sungguhan (bukti mesin uji: `docs/RELEASE.md`).
+**Merah = tidak boleh dirilis.**
 
 **Paket uji tanpa rilis** (job `test-package`, DA-09 papan `board-desktop-app`): tiap PR dari cabang repo ini menjalankan
 `ci/test-package.ps1`, yang memanggil `pack.ps1` yang sama dengan alur rilis dan menyimpan hasilnya sebagai **berkas

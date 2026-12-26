@@ -22,7 +22,8 @@ Module ConfigBackupTests
         CheckUsableBackup()
         CheckStartupDecision()
         CheckFileSteps()
-        Console.WriteLine("Config backup (DA-45): shared role-map reader, usable-backup rule, startup decision over every case, and file steps on real files (save, wipe + restore, refresh, emptied mapping, stale temp file, failures swallowed) passed (not a Setup.exe run).")
+        CheckFailedWriteRecovery()
+        Console.WriteLine("Config backup (DA-45): shared role-map reader, usable-backup rule, startup decision over every case, file steps on real files (save, wipe + restore, refresh, emptied mapping, stale temp file, failures swallowed), and failed-write recovery passed (not a Setup.exe run).")
     End Sub
 
     ' Pembaca yang dipakai Printers.vb untuk printers.json dan dipakai menilai salinan.
@@ -221,6 +222,65 @@ Module ConfigBackupTests
             End If
             ExpectText("salinan sesudah penulis log gagal", File.ReadAllText(backup), Mapped)
             ExpectNoTemporaryFile(root)
+        Finally
+            Try
+                If Directory.Exists(root) Then Directory.Delete(root, True)
+            Catch
+            End Try
+        End Try
+    End Sub
+
+    ' Langkah sesudah penulisan atomik gagal (ConfigBackup.RecoverFailedWrite). File.Replace bisa gagal
+    ' SESUDAH berkas tujuan lama hilang (Win32 ReplaceFile galat 1176); keadaan itu tidak bisa dibuat
+    ' di sini, jadi yang diuji keadaan berkas yang ditinggalkannya.
+    Private Sub CheckFailedWriteRecovery()
+        Dim root As String = Path.Combine(Path.GetTempPath(), "gama-config-recover-" & Guid.NewGuid().ToString("N"))
+        Try
+            Directory.CreateDirectory(root)
+            Dim target As String = Path.Combine(root, "printers.backup.json")
+            Dim temporary As String = target & ".tmp"
+
+            ' Penggantian gagal sesudah tujuan lama hilang: teks baru yang utuh menjadi tujuan.
+            File.WriteAllText(temporary, Mapped, New UTF8Encoding(False))
+            If Not ConfigBackup.RecoverFailedWrite(temporary, target, True) Then
+                Throw New InvalidOperationException("Berkas tujuan yang hilang saat penggantian tidak dipulihkan dari berkas sementara.")
+            End If
+            ExpectText("tujuan dari berkas sementara", File.ReadAllText(target), Mapped)
+            ExpectNoTemporaryFile(root)
+
+            ' Penggantian gagal dan tujuan lama masih ada: tujuan tidak disentuh, berkas sementara dibuang.
+            File.WriteAllText(temporary, OtherMapped, New UTF8Encoding(False))
+            If ConfigBackup.RecoverFailedWrite(temporary, target, True) Then
+                Throw New InvalidOperationException("Penggantian yang gagal dilaporkan berhasil padahal tujuan lama masih ada.")
+            End If
+            ExpectText("tujuan lama utuh", File.ReadAllText(target), Mapped)
+            ExpectNoTemporaryFile(root)
+
+            ' Gagal sebelum berkas sementara dipastikan utuh, tujuan belum pernah ada: berkas sementara
+            ' TIDAK dijadikan tujuan (tidak boleh ada berkas tujuan setengah jadi), hanya dibuang.
+            File.Delete(target)
+            File.WriteAllText(temporary, "{""CASHIER"":""SETENGAH JA", New UTF8Encoding(False))
+            If ConfigBackup.RecoverFailedWrite(temporary, target, False) Then
+                Throw New InvalidOperationException("Berkas sementara yang mungkin setengah jadi dilaporkan menjadi tujuan.")
+            End If
+            If File.Exists(target) Then Throw New InvalidOperationException("Berkas sementara yang mungkin setengah jadi dijadikan tujuan.")
+            ExpectNoTemporaryFile(root)
+
+            ' Tidak ada yang tersisa untuk diurus: tanpa galat, tanpa berkas baru.
+            If ConfigBackup.RecoverFailedWrite(temporary, target, True) OrElse ConfigBackup.RecoverFailedWrite(temporary, target, False) Then
+                Throw New InvalidOperationException("Pemulihan tanpa berkas sementara dilaporkan berhasil.")
+            End If
+            If File.Exists(target) OrElse File.Exists(temporary) Then Throw New InvalidOperationException("Pemulihan tanpa berkas sementara membuat berkas.")
+
+            ' Tujuan hilang dan berkas sementara tidak bisa dijadikan tujuan (nama tujuan dipakai sebuah
+            ' FOLDER): berkas sementara dibiarkan, karena hanya di situ teks yang utuh masih ada.
+            File.WriteAllText(temporary, Mapped, New UTF8Encoding(False))
+            Directory.CreateDirectory(target)
+            If ConfigBackup.RecoverFailedWrite(temporary, target, True) Then
+                Throw New InvalidOperationException("Berkas sementara dilaporkan menjadi tujuan padahal nama tujuan dipakai folder.")
+            End If
+            If Not Directory.Exists(target) Then Throw New InvalidOperationException("Folder bernama tujuan hilang.")
+            ExpectText("berkas sementara dibiarkan", File.ReadAllText(temporary), Mapped)
         Finally
             Try
                 If Directory.Exists(root) Then Directory.Delete(root, True)

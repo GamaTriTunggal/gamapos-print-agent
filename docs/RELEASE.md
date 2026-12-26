@@ -50,9 +50,27 @@ pembaruan.
 
 - **Pemetaan printer bertahan sejak 1.6.0** lewat salinan `%APPDATA%\GamaPrintAgent\printers.backup.json`, yang dipulihkan
   agen saat pertama menyala (README §Jalur data di PC).
-- **`Setup.exe` 1.6.0 di atas agen 1.5.1 ke bawah TIDAK memulihkan pemetaan**: agen lama belum pernah menulis salinan.
-  Toko seperti itu memetakan printer sekali lagi. Agen yang naik ke 1.6.0 lewat pembaruan otomatis menulis salinannya
-  saat pertama menyala, jadi sesudah itu `Setup.exe` aman.
+- **`Setup.exe` 1.6.0 di atas agen 1.5.1 ke bawah TIDAK memulihkan pemetaan bila komputer itu belum pernah menjalankan
+  1.6.0 ke atas**: agen lama tidak pernah menulis salinan. Toko seperti itu memetakan printer sekali lagi. Agen yang naik
+  ke 1.6.0 lewat pembaruan otomatis menulis salinannya saat pertama menyala, jadi sesudah itu `Setup.exe` aman.
+- **Salinan lama bisa hidup lagi.** Bila komputer itu PERNAH menjalankan 1.6.0 ke atas lalu diturunkan dengan `Setup.exe`
+  1.5.1, salinan dari masa 1.6.0 masih ada di `%APPDATA%` (tidak dikosongkan `Setup.exe`) dan agen 1.5.1 tidak pernah
+  memperbaruinya. `Setup.exe` 1.6.0 ke atas yang dijalankan kemudian memulihkan salinan LAMA itu, bukan pemetaan yang
+  dibuat selama 1.5.1: agen tidak bisa membedakan salinan basi (yang diperiksa hanya terbaca dan memetakan paling sedikit
+  satu peran). Karena itu turun ke 1.5.1 selalu disertai menghapus `%APPDATA%\GamaPrintAgent\printers.backup.json`.
+- **Salinan tidak dicocokkan dengan printer yang terpasang.** `%APPDATA%` adalah folder Roaming. Salinan dari komputer
+  lain (profil berpindah, atau folder `AppData\Roaming` disalin ke PC baru) atau dari masa sebelum printer diganti atau
+  dilepas dipulihkan apa adanya. Peran yang lalu menunjuk printer yang tidak terpasang membuat cetak DITOLAK
+  (`PRINTER_NOT_FOUND` untuk nota, `Printer QRLABEL … tidak ditemukan` untuk label QR) sampai dipetakan ulang di
+  Pengaturan → Printer; tanpa salinan, agen yang sama mencetak ke printer utama Windows. Salinan sengaja tidak disaring
+  dengan daftar printer terpasang saat agen menyala: agen menyala saat login dan daftar itu bisa belum lengkap, sehingga
+  pemetaan yang benar ikut terbuang. Perilaku lain = putusan pemilik (aturan mutlak 3 `CLAUDE.md`).
+- **`printers.json` yang ADA tetapi kosong atau rusak menimpa salinan yang masih baik.** Aturannya "`printers.json` ada →
+  isinya yang menang": berkas 0 byte atau tidak terbaca (listrik padam tepat sesudah pemetaan disimpan atau dipulihkan —
+  penulisan tidak dipaksa ke cakram; atau berkas disunting tangan dengan salah ketik) tetap disalin ke salinan saat agen
+  menyala. Hasilnya semua peran kosong (cetak ke printer utama Windows, sama seperti 1.5.1 pada keadaan itu) dan
+  `Setup.exe` berikutnya tidak punya apa-apa untuk dipulihkan, sampai dipetakan ulang. Menahan salinan pada keadaan itu
+  menyimpang dari rancangan DA-45 dan menunggu putusan pemilik.
 - **Tetap hilang** (tidak disalin): `logs\`, `jobs\`, `setup\`, `catalog\`, `debug.flag`, penanda pemulihan printer default.
   Log yang hilang berarti jejak sebelum `Setup.exe` tidak ada lagi di komputer itu.
 - Salinan bertahan lintas uninstall (folder yang sama dengan `device-id`): pasang lagi sesudah uninstall = pemetaan lama
@@ -132,10 +150,15 @@ pembaruan.
       - `Setup.exe` versi ini di atas agen **versi ini** yang perannya sudah dipetakan: sesudah agen menyala lagi,
         `GET /printers` menunjukkan peran yang sama seperti sebelum `Setup.exe`, `printers.json` ada lagi, dan log baru
         memuat `Config: printers.json tidak ada - dipulihkan dari salinan (N peran).` dengan N = jumlah peran terpetakan;
-      - `Setup.exe` versi ini di atas agen **1.5.1** yang perannya sudah dipetakan: pemetaan TIDAK pulih (semua peran
-        kosong, tidak ada baris `dipulihkan`) — keterbatasan yang diketahui, dicatat apa adanya. Sesudah dipetakan lagi,
+      - `Setup.exe` versi ini di atas agen **1.5.1** yang perannya sudah dipetakan, di komputer yang belum pernah
+        menjalankan 1.6.0 ke atas — atau sesudah `%APPDATA%\GamaPrintAgent\printers.backup.json` dihapus lebih dulu
+        (mesin uji yang baru menjalankan butir di atas masih menyimpan salinan itu; `Setup.exe` 1.5.1 tidak
+        menghapusnya, dan tanpa dihapus salinan lama itulah yang dipulihkan): pemetaan TIDAK pulih (semua peran kosong,
+        tidak ada baris `dipulihkan`) — keterbatasan yang diketahui, dicatat apa adanya. Sesudah dipetakan lagi,
         `%APPDATA%\GamaPrintAgent\printers.backup.json` ada dan `Setup.exe` berikutnya memulihkan;
-      - pembaruan otomatis dari 1.5.1 ke versi ini (lewat `Update.exe`): pemetaan tetap, dan log pertama versi ini
+      - pembaruan otomatis dari 1.5.1 ke versi ini (lewat `Update.exe`), dengan syarat yang sama (komputer belum pernah
+        menjalankan 1.6.0 ke atas, atau `printers.backup.json` dihapus lebih dulu — salinan lama yang kebetulan sama
+        dengan `printers.json` membuat baris di bawah tidak muncul): pemetaan tetap, dan log pertama versi ini
         memuat `Config: salinan pemetaan printer disamakan dengan printers.json.` — bukti armada yang naik lewat
         pembaruan otomatis sudah punya salinan sebelum `Setup.exe` mana pun dijalankan;
       - sesudah menyimpan pemetaan dari web (Pengaturan → Printer): log memuat `Config: salinan pemetaan printer

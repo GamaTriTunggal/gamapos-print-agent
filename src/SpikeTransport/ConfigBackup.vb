@@ -74,6 +74,9 @@ Module ConfigBackup
     ' dikumpulkan SyncAtStartup. configText Nothing padahal berkasnya ada = isinya tidak diketahui →
     ' tidak berbuat apa-apa. backupText Nothing padahal berkasnya ada = salinan tidak terbaca →
     ' dianggap berbeda (ditulis ulang) bila printers.json ada, dan tidak layak dipakai bila tidak ada.
+    ' Keterbatasan yang diketahui: printers.json yang ADA tetapi kosong atau rusak tetap "menang" dan
+    ' menimpa salinan yang masih baik (rancangan DA-45 apa adanya; dicatat di docs/RELEASE.md bagian
+    ' "Hal yang diketahui"). Menahan salinan pada keadaan itu = putusan pemilik, bukan perbaikan diam-diam.
     Friend Function DecideStartupAction(configExists As Boolean, configText As String,
                                         backupExists As Boolean, backupText As String) As ConfigStartupAction
         If configExists Then
@@ -143,26 +146,56 @@ Module ConfigBackup
     End Function
 
     ' Tulis ATOMIK: berkas sementara di folder tujuan yang sama, lalu ganti. Tidak pernah ada berkas
-    ' tujuan setengah jadi; gagal di tengah = berkas tujuan lama (atau tidak ada) tetap seperti semula.
+    ' tujuan setengah jadi. Gagal di tengah = berkas tujuan lama (atau tidak ada) tetap seperti semula,
+    ' dengan satu pengecualian yang ditangani RecoverFailedWrite: penggantian yang gagal SESUDAH berkas
+    ' tujuan lama hilang.
     Private Sub WriteAtomic(target As String, text As String)
         Dim folder As String = Path.GetDirectoryName(target)
         If Not String.IsNullOrEmpty(folder) Then Directory.CreateDirectory(folder)
         Dim temporary As String = target & ".tmp"
+        ' True hanya sesudah berkas sementara tertulis UTUH dan berkas tujuan lama akan diganti.
+        Dim replacing As Boolean = False
         Try
             File.WriteAllText(temporary, text, New UTF8Encoding(False))
-            If File.Exists(target) Then
+            replacing = File.Exists(target)
+            If replacing Then
                 File.Replace(temporary, target, Nothing)
             Else
                 File.Move(temporary, target)
             End If
         Catch
-            Try
-                If File.Exists(temporary) Then File.Delete(temporary)
-            Catch
-            End Try
+            If RecoverFailedWrite(temporary, target, replacing) Then Return
             Throw
         End Try
     End Sub
+
+    ' Dipanggil WriteAtomic saat langkahnya gagal; tidak pernah melempar galat. True = berkas tujuan
+    ' kini berisi teks baru (penulisan berhasil lewat jalan kedua).
+    '
+    ' File.Replace tanpa nama berkas cadangan bisa gagal SESUDAH berkas tujuan lama hilang (Win32
+    ' ReplaceFile, galat 1176 ERROR_UNABLE_TO_MOVE_REPLACEMENT): tujuan tidak ada lagi dan teks baru
+    ' masih bernama sementara. Membuang berkas sementara pada keadaan itu berarti tidak ada salinan sama
+    ' sekali. Maka: `replacing` (berkas sementara sudah UTUH) + tujuan tidak ada → berkas sementara
+    ' dijadikan tujuan; bila itu pun gagal, berkas sementara DIBIARKAN (satu-satunya teks yang utuh;
+    ' penulisan berikutnya menimpanya). Selain itu berkas sementara dibuang. Berkas sementara yang
+    ' mungkin setengah jadi (`replacing` False) tidak pernah dijadikan tujuan.
+    Friend Function RecoverFailedWrite(temporary As String, target As String, replacing As Boolean) As Boolean
+        Dim targetLost As Boolean = False
+        Try
+            targetLost = replacing AndAlso File.Exists(temporary) AndAlso Not File.Exists(target)
+            If targetLost Then
+                File.Move(temporary, target)
+                Return True
+            End If
+        Catch
+        End Try
+        If targetLost Then Return False
+        Try
+            If File.Exists(temporary) Then File.Delete(temporary)
+        Catch
+        End Try
+        Return False
+    End Function
 
     ' Galat untuk log: jenis + kode saja. Teks galat berkas memuat jalur (nama pengguna Windows).
     Private Function Describe(ex As Exception) As String
