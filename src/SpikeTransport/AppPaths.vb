@@ -49,6 +49,22 @@ Module AppPaths
         Return Path.Combine(d, "device-id")
     End Function
 
+    ' %APPDATA%\GamaPrintAgent\printers.backup.json (DA-45 papan gamapos-go-2 `board-desktop-app`,
+    ' temuan P-1202): SALINAN printers.json di folder yang sama dengan device-id. Setup.exe yang
+    ' dijalankan di atas agen terpasang mengosongkan %LOCALAPPDATA%\GamaPrintAgent (DataDir), tetapi
+    ' tidak folder ini. Letak printers.json sendiri TIDAK berpindah (ConfigPath di atas).
+    ' "" = folder %APPDATA% tidak diketahui → tidak ada salinan (ConfigBackup melewatkannya).
+    Public Function ConfigBackupPath() As String
+        Dim root As String = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)
+        If String.IsNullOrEmpty(root) Then Return ""
+        Dim d As String = Path.Combine(root, "GamaPrintAgent")
+        Try
+            Directory.CreateDirectory(d)
+        Catch
+        End Try
+        Return Path.Combine(d, "printers.backup.json")
+    End Function
+
     ' Salinan terakhir-berhasil katalog resep (PR-12) — di data dir, bertahan lintas update Velopack.
     Public Function CatalogDir() As String
         Dim d As String = Path.Combine(DataDir(), "catalog")

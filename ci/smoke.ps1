@@ -3,7 +3,8 @@
 # endpoint, memutar semua fixtures ke POST /print dengan semua peran dipetakan ke printer virtual
 # berport berkas, menguji katalog resep bertanda tangan (PR-12: sah/diubah/rusak/non-loopback),
 # kode galat pemasangan terstruktur, /print/test per peran, state waiting_printer + /setup/cancel,
-# auto-map dua tahap (conflict/applied), dan label QR tanpa peran QRLABEL (warning), lalu mematikan
+# auto-map dua tahap (conflict/applied), label QR tanpa peran QRLABEL (warning), dan pemulihan
+# printers.json dari salinannya sesudah agen dimatikan dan berkasnya dihapus (DA-45), lalu mematikan
 # proses. Exit 1 bila ada yang meleset.
 #
 # Pakai lokal (PowerShell, Windows): .\ci\smoke.ps1 -Exe .\src\SpikeTransport\bin\Release\net48\GamaPrintAgent.SpikeTransport.exe
@@ -289,6 +290,44 @@ try {
             if ($q2.ok -ne $true -or $null -ne $q2.warning -or $q2.printer -ne $vp) { Fail "label dengan QRLABEL: $($q2 | ConvertTo-Json -Compress)" } else { Ok "label dengan QRLABEL -> ok tanpa warning" }
         } finally {
             if ($prevDefault) { try { (New-Object -ComObject WScript.Network).SetDefaultPrinter($prevDefault) } catch {} }
+        }
+    }
+
+    # 17) DA-45 (papan gamapos-go-2 board-desktop-app; register P-1202) — salinan printers.json di
+    #     %APPDATA%\GamaPrintAgent. Setup.exe yang dijalankan di atas agen terpasang mengosongkan
+    #     %LOCALAPPDATA%\GamaPrintAgent (termasuk printers.json), tetapi tidak folder %APPDATA% itu.
+    #     Ditiru di sini tanpa Setup.exe: simpan pemetaan (salinan ikut ditulis) -> matikan agen -> hapus
+    #     printers.json -> nyalakan lagi -> keempat peran pulih sebelum agen melayani + baris log "Config: ".
+    #     Langkah TERAKHIR: sesudah ini $proc adalah agen yang dinyalakan kedua.
+    if ($hasPdf) {
+        $cfgFile = Join-Path $dataDir "printers.json"
+        $bakFile = Join-Path (Join-Path $env:APPDATA "GamaPrintAgent") "printers.backup.json"
+        $body = @{ CASHIER = $vp; DELIVERY = $vp; QRLABEL = $vp; REPORT = $vp } | ConvertTo-Json
+        $sv = Invoke-RestMethod "$base/printers/config" -Method Post -ContentType "application/json" -Body $body -TimeoutSec 10
+        if ($sv.ok -ne $true) { Fail "simpan pemetaan sebelum uji salinan: $($sv | ConvertTo-Json -Compress)" }
+        $bak = $null
+        try { $bak = Get-Content $bakFile -Raw -ErrorAction Stop | ConvertFrom-Json } catch {}
+        if ($null -eq $bak -or $bak.CASHIER -ne $vp -or $bak.REPORT -ne $vp) { Fail "salinan pemetaan tidak ditulis saat simpan ($bakFile)" } else { Ok "simpan pemetaan -> salinan di %APPDATA% ikut ditulis" }
+
+        if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+        $proc.WaitForExit(15000) | Out-Null
+        Start-Sleep -Seconds 2   # kunci agen tunggal dan pendaftaran :9111 dilepas Windows saat proses berakhir
+        Remove-Item $cfgFile -Force -ErrorAction SilentlyContinue
+        if (Test-Path $cfgFile) { Fail "printers.json tidak bisa dihapus untuk uji salinan" }
+        $proc = Start-Process -FilePath $Exe -PassThru -WindowStyle Hidden
+        $up2 = $false
+        $deadline4 = (Get-Date).AddSeconds($TimeoutSec)
+        while ((Get-Date) -lt $deadline4) {
+            try { Invoke-RestMethod "$base/health" -TimeoutSec 3 | Out-Null; $up2 = $true; break } catch { Start-Sleep -Milliseconds 500 }
+        }
+        if (-not $up2) { Fail "agen tidak menyala lagi dalam $TimeoutSec dtk sesudah printers.json dihapus" }
+        else {
+            $pr3 = Invoke-RestMethod "$base/printers" -TimeoutSec 5
+            $lost = @("CASHIER", "DELIVERY", "QRLABEL", "REPORT" | Where-Object { $pr3.roles.$_ -ne $vp })
+            if ($lost.Count -gt 0 -or -not (Test-Path $cfgFile)) { Fail "pemetaan tidak pulih dari salinan: hilang=$($lost -join ',') printers.json ada=$(Test-Path $cfgFile)" } else { Ok "printers.json dihapus -> agen menyala dengan keempat peran pulih dari salinan" }
+            $logText = ""
+            try { $logText = (Get-ChildItem (Join-Path $dataDir "logs") -Filter "agent-*.log" -ErrorAction Stop | ForEach-Object { Get-Content $_.FullName -Raw -ErrorAction Stop }) -join "`n" } catch {}
+            if ($logText -notmatch 'Config: printers\.json tidak ada - dipulihkan dari salinan \(4 peran\)') { Fail "log agen tanpa baris 'Config: printers.json tidak ada - dipulihkan dari salinan (4 peran).'" } else { Ok "log agen memuat baris pemulihan 'Config: ...'" }
         }
     }
 }

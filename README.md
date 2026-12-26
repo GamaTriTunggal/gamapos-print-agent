@@ -87,12 +87,13 @@ src/SpikeTransport/      → seluruh kode agent (nama folder warisan spike Juni 
   RecipeCatalog.vb       → katalog resep: benih → disk → server, verifikasi Ed25519, anti-rollback
   DeviceProbe.vb         → WMI: perangkat USB resep hadir? antrean online? (hanya alur Pasang Otomatis)
   Updater.vb, Tray.vb, AutoStart.vb, AppPaths.vb → auto-update Velopack, ikon tray, Run key HKCU, jalur data
+  ConfigBackup.vb        → salinan printers.json di %APPDATA% + pemulihan saat menyala (DA-45; aturan murni + langkah berkas, teruji)
   UpdateGate.vb, InstallFolderProcesses.vb → syarat pasang pembaruan (fungsi murni, teruji) + daftar proses dari folder pemasangan
 fixtures/                → 17 sample JSON per jobType (uji Lapis 1 + smoke CI); fixtures/catalog/ = katalog uji v0 bertanda tangan
 reference/               → PDF "kebenaran" hasil cetak app VB.NET lama (pembanding visual)
 lib/                     → Microsoft.VisualBasic.PowerPacks.dll (di-vendor; bukan NuGet)
 ci/smoke.ps1             → smoke di runner Windows (lihat §CI)
-ci/SchemaGateTests/      → uji fungsi murni tanpa printer (schema, layout v2, jendela Status, syarat pasang pembaruan) + daftar proses sungguhan di Windows
+ci/SchemaGateTests/      → uji fungsi murni tanpa printer (schema, layout v2, jendela Status, syarat pasang pembaruan, salinan pemetaan printer) + daftar proses sungguhan di Windows
 ci/UpdateGateNet48Tests/ → uji syarat pasang pembaruan yang sama (berkas dibagi) di .NET Framework 4.8, runtime agen; hanya di Windows
 ci/install-vpk.ps1       → pasang CLI `vpk` pada versi paket NuGet Velopack di vbproj (satu tempat versi)
 ci/test-package.ps1      → paket UJI tanpa rilis: tiga paket berversi pra-rilis lewat pack.ps1 (lihat §CI)
@@ -179,6 +180,31 @@ Exe berjalan dari folder berversi Velopack (`%LOCALAPPDATA%\GamaPrintAgent\curre
 | `…\GamaPrintAgent\setup\` · `…\catalog\` | cache paket golden · katalog terakhir-berhasil |
 | `…\GamaPrintAgent\jobs\` · `debug.flag` · `default-printer-restore.txt` | body job (hanya saat debug) · sakelar debug · penanda pemulihan printer default |
 | `%APPDATA%\GamaPrintAgent\device-id` | GUID perangkat (dibuat sekali, dilaporkan `/health`; bertahan lintas uninstall) |
+| `%APPDATA%\GamaPrintAgent\printers.backup.json` | SALINAN `printers.json` (sejak 1.6.0, DA-45): hanya nama printer per peran. Ditulis ulang tiap kali `printers.json` berhasil disimpan; dipakai memulihkan `printers.json` saat agen menyala (lihat di bawah) |
+
+**`Setup.exe` di atas agen yang sudah terpasang mengosongkan `%LOCALAPPDATA%\GamaPrintAgent\`** (versi lebih lama, sama, atau
+lebih baru; terbukti di mesin uji Windows 11 — P-1202 register `gamapos-go-2`, butir DA-45 papan `board-desktop-app`).
+Folder `%APPDATA%\GamaPrintAgent\` tidak ikut dikosongkan, dan pembaruan otomatis lewat `Update.exe` tidak menghapus apa
+pun. Sejak 1.6.0 pemetaan printer bertahan lewat salinannya; letak `printers.json` sendiri tidak berpindah:
+
+- Tiap kali `printers.json` berhasil disimpan (`POST /printers/config`, auto-map Pasang Otomatis), salinan ditulis dengan
+  isi yang sama. Salinan yang gagal ditulis tidak menggagalkan penyimpanan dan tidak mengubah balasan HTTP.
+- Saat agen pertama menyala (`Printers.SyncConfigBackupAtStartup` di `Program.Main`: sesudah kait Velopack, sesudah kunci
+  agen tunggal, sebelum pendengar `:9111`): `printers.json` tidak ada dan salinan layak dipakai → salinan menjadi
+  `printers.json`; `printers.json` ada → isinya yang menang dan salinan disamakan; selain itu tidak berbuat apa-apa.
+  "Layak dipakai" = terbaca oleh pembaca yang sama dengan `printers.json` (`ConfigBackup.ParseRoleMap`) dan memetakan
+  paling sedikit satu peran. Keputusannya fungsi murni (`ConfigBackup.DecideStartupAction`), diuji di `ci/SchemaGateTests`.
+- Semua penulisan atomik (berkas sementara di folder yang sama, lalu ganti). Kegagalan apa pun = satu baris log; agen
+  tetap menyala.
+- Jejak: baris `HH:mm:ss Config: …` di log agen (`dipulihkan dari salinan (N peran)`, `disamakan dengan printers.json`,
+  `diperbarui`, `GAGAL …` dengan jenis + kode galat saja).
+- Yang TIDAK disalin dan ikut hilang saat `Setup.exe` dijalankan di atas agen terpasang: `logs\`, `jobs\`, `setup\`,
+  `catalog\` (agen kembali ke benih lalu menyegarkan dari server), `debug.flag`, dan penanda pemulihan printer default.
+- `Setup.exe` 1.6.0 di atas agen **1.5.1 ke bawah** tidak bisa memulihkan: agen lama belum pernah menulis salinan. Agen
+  yang naik ke 1.6.0 lewat pembaruan otomatis menulis salinannya saat pertama menyala.
+- Mengosongkan pemetaan dengan sengaja = simpan semua peran kosong (`POST /printers/config`; salinan ikut kosong dan
+  tidak dipulihkan). Menghapus `printers.json` dengan tangan saja tidak cukup: salinan memulihkannya saat agen menyala
+  berikutnya; hapus kedua berkas. Salinan bertahan lintas uninstall, seperti `device-id`.
 
 Nota teks (PowerPacks) dicetak dengan mengganti printer default Windows **sesaat** lalu dikembalikan; label QR (PrintDocument)
 langsung menyasar printer peran.
@@ -247,7 +273,10 @@ pembaruan di .NET Framework 4.8, runtime agen) → `ci/smoke.ps1`: jalankan exe 
 `/printers`, `/setup/status`, `/print/test`, katalog uji (sah/diubah/rusak), lalu putar 17 fixture ke `POST /print` dengan
 `printers.json` yang memetakan semua peran ke printer virtual "Generic / Text Only" berport berkas (tanpa dialog); 1.2.0
 menambah: `waiting_printer`/`WAITING_CABLE` + `/setup/cancel` (resep uji `TEST-LABEL`), auto-map dua tahap conflict/applied
-(`TEST-EXISTING` = antrean printer virtual), label QR tanpa QRLABEL → `warning`. **Merah = tidak boleh dirilis.**
+(`TEST-EXISTING` = antrean printer virtual), label QR tanpa QRLABEL → `warning`; 1.6.0 menambah langkah 17 (DA-45): simpan
+pemetaan → salinan di `%APPDATA%` ada → agen dimatikan, `printers.json` dihapus, agen dinyalakan lagi → keempat peran pulih
+dan log memuat baris `Config: … dipulihkan dari salinan`. Itu meniru folder data yang dikosongkan, bukan `Setup.exe`
+sungguhan (bukti mesin uji: `docs/RELEASE.md`). **Merah = tidak boleh dirilis.**
 
 **Paket uji tanpa rilis** (job `test-package`, DA-09 papan `board-desktop-app`): tiap PR dari cabang repo ini menjalankan
 `ci/test-package.ps1`, yang memanggil `pack.ps1` yang sama dengan alur rilis dan menyimpan hasilnya sebagai **berkas

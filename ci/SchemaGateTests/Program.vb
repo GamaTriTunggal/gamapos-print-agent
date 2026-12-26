@@ -110,6 +110,7 @@ Module Program
         StagingBridgeTests.Run(IO.Path.Combine(args(0), "v2"))
         CodeLengthTests.Run(IO.Path.Combine(args(0), "v2"))
         UpdateGateTests.Run()
+        ConfigBackupTests.Run()
         If args.Length >= 2 Then CheckGoReceivableV2(args(1))
         If args.Length >= 3 Then CheckGoSaleV2(args(2))
         If args.Length = 4 Then CheckGoReturnV2(args(3))

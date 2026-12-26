@@ -143,6 +143,16 @@ Module Program
         Updater.NoteCommandLine(Environment.GetCommandLineArgs())
         Updater.TryApplyWhenSafe(UpdateApplyTrigger.Startup)
 
+        ' DA-45 (papan gamapos-go-2 `board-desktop-app`; P-1202): Setup.exe yang dijalankan di atas agen
+        ' terpasang mengosongkan %LOCALAPPDATA%\GamaPrintAgent, termasuk printers.json. Bila printers.json
+        ' tidak ada dan salinannya di %APPDATA%\GamaPrintAgent layak dipakai, pulihkan SEKARANG; bila ada,
+        ' salinan disamakan. Letaknya disengaja: sesudah lifecycle.Run() (kait Velopack --veloapp-* berakhir
+        ' di sana dan tidak pernah sampai ke sini), sesudah kunci agen tunggal (agen kedua tidak menyentuh
+        ' berkas), sesudah pintu pasang pembaruan (proses yang menyerahkan diri ke Update.exe tidak perlu
+        ' memulihkan; versi baru yang dinyalakannya melakukannya), dan SEBELUM StartServer — pembaca pertama
+        ' printers.json (Printers.ConfigSummary) dan pendengar HTTP. Tidak pernah melempar galat.
+        Printers.SyncConfigBackupAtStartup()
+
         AutoStart.Enable()        ' daftar auto-start (HKCU Run) — agent jalan otomatis tiap login user
         RecipeCatalog.Load()      ' PR-12: benih → salinan terakhir-berhasil; server disegarkan oleh timer tray
         Application.EnableVisualStyles()

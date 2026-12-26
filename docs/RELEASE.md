@@ -42,6 +42,25 @@ pembaruan.
 - **Tidur.** Waktu komputer tidur tidak dihitung menganggur; waktu menyala sebelum dan sesudah tidur dijumlahkan. Tidur
   yang lebih pendek dari 3 menit tidak dikenali dan terhitung menganggur.
 
+## Hal yang diketahui pada `Setup.exe` di atas agen terpasang (1.6.0)
+
+`Setup.exe` yang dijalankan di atas agen yang sudah terpasang (versi lebih lama, sama, atau lebih baru) mengosongkan
+`%LOCALAPPDATA%\GamaPrintAgent\`; `%APPDATA%\GamaPrintAgent\` tidak (P-1202 register `gamapos-go-2`, butir DA-45 papan
+`board-desktop-app`). Pembaruan otomatis lewat `Update.exe` tidak menghapus apa pun.
+
+- **Pemetaan printer bertahan sejak 1.6.0** lewat salinan `%APPDATA%\GamaPrintAgent\printers.backup.json`, yang dipulihkan
+  agen saat pertama menyala (README §Jalur data di PC).
+- **`Setup.exe` 1.6.0 di atas agen 1.5.1 ke bawah TIDAK memulihkan pemetaan**: agen lama belum pernah menulis salinan.
+  Toko seperti itu memetakan printer sekali lagi. Agen yang naik ke 1.6.0 lewat pembaruan otomatis menulis salinannya
+  saat pertama menyala, jadi sesudah itu `Setup.exe` aman.
+- **Tetap hilang** (tidak disalin): `logs\`, `jobs\`, `setup\`, `catalog\`, `debug.flag`, penanda pemulihan printer default.
+  Log yang hilang berarti jejak sebelum `Setup.exe` tidak ada lagi di komputer itu.
+- Salinan bertahan lintas uninstall (folder yang sama dengan `device-id`): pasang lagi sesudah uninstall = pemetaan lama
+  hidup lagi. Mengosongkan pemetaan dengan sengaja = menyimpan semua peran kosong (`POST /printers/config`), bukan
+  menghapus `printers.json`.
+- `CLAUDE.md` repo ini (bagian "Jalur data yang tidak boleh berpindah") belum memuat berkas salinan ini — menunggu izin
+  pemilik.
+
 ## Sebelum `pack.ps1`
 
 - [ ] CI hijau di commit yang akan dirilis (`.github/workflows/ci.yml`).
@@ -106,6 +125,21 @@ pembaruan.
         dihitung; lama menganggur kini M menit` dengan M = menit menyala sebelum tidur (bukan 0, bukan N); tidak ada
         `memasang` pada detak itu; dan `memasang … (Periodic)` muncul ±4 menit sesudah bangun (menit menyala sebelum dan
         sesudah tidur berjumlah 10), bukan 10 menit sesudah bangun.
+- [ ] **Bukti mesin uji untuk pemetaan printer yang bertahan** (DA-45; wajib untuk rilis yang menyentuh `ConfigBackup.vb`,
+      penulisan `printers.json` di `Printers.vb`, `AppPaths.ConfigPath`/`ConfigBackupPath`, urutan awal `Program.Main`,
+      atau versi Velopack). CI hanya meniru folder data yang kehilangan `printers.json` (smoke langkah 17); `Setup.exe`
+      sungguhan tidak pernah berjalan di CI. Dilampirkan log agen dan hasil `GET /printers` sebelum dan sesudah:
+      - `Setup.exe` versi ini di atas agen **versi ini** yang perannya sudah dipetakan: sesudah agen menyala lagi,
+        `GET /printers` menunjukkan peran yang sama seperti sebelum `Setup.exe`, `printers.json` ada lagi, dan log baru
+        memuat `Config: printers.json tidak ada - dipulihkan dari salinan (N peran).` dengan N = jumlah peran terpetakan;
+      - `Setup.exe` versi ini di atas agen **1.5.1** yang perannya sudah dipetakan: pemetaan TIDAK pulih (semua peran
+        kosong, tidak ada baris `dipulihkan`) — keterbatasan yang diketahui, dicatat apa adanya. Sesudah dipetakan lagi,
+        `%APPDATA%\GamaPrintAgent\printers.backup.json` ada dan `Setup.exe` berikutnya memulihkan;
+      - pembaruan otomatis dari 1.5.1 ke versi ini (lewat `Update.exe`): pemetaan tetap, dan log pertama versi ini
+        memuat `Config: salinan pemetaan printer disamakan dengan printers.json.` — bukti armada yang naik lewat
+        pembaruan otomatis sudah punya salinan sebelum `Setup.exe` mana pun dijalankan;
+      - sesudah menyimpan pemetaan dari web (Pengaturan → Printer): log memuat `Config: salinan pemetaan printer
+        diperbarui.` dan isi `printers.backup.json` sama dengan `printers.json`.
 
 ## Pilot (papan printer PR-13)
 
