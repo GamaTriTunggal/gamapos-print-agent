@@ -38,8 +38,9 @@ Module Program
         _lastActivityUtc = DateTime.UtcNow
     End Sub
 
-    Friend Function IdleFor(span As TimeSpan) As Boolean
-        Return DateTime.UtcNow - _lastActivityUtc >= span
+    ' Sudah berapa lama tanpa cetak / Pasang otomatis. Salah satu fakta syarat pasang (UpdateGate, DA-04).
+    Friend Function IdleTime() As TimeSpan
+        Return DateTime.UtcNow - _lastActivityUtc
     End Function
 
     Public Function AgentVersionString() As String
@@ -101,14 +102,29 @@ Module Program
     Sub Main()
         ' Velopack: tangani lifecycle install/update — HARUS paling awal (saat dipanggil installer/updater
         ' ia memproses arg lalu keluar). Tanpa baris ini, install/auto-update tak berjalan benar.
-        VelopackApp.Build().Run()
+        '
+        ' DA-04 (b), papan gamapos-go-2 `board-desktop-app`: pasang otomatis bawaan Velopack saat program
+        ' dinyalakan DIMATIKAN. Bawaannya menyala dan berjalan di sini — SEBELUM pemeriksaan agen kedua —
+        ' sehingga exe agen mana pun yang dinyalakan memasang paket terunduh dan Update.exe mematikan
+        ' semua program dari folder pemasangan. Pemasangan kini hanya lewat Updater.TryApplyWhenSafe.
+        Dim lifecycle As VelopackApp = VelopackApp.Build()
+        lifecycle.SetAutoApplyOnStartup(False)
+        lifecycle.OnRestarted(Sub(installed As SemanticVersion) Updater.MarkRestartedByUpdater())
+        lifecycle.Run()
 
         ' Single-instance (per sesi user): cegah dua agent rebutan port 9111 + file log.
         Dim createdNew As Boolean = False
         _instanceMutex = New Mutex(True, "GamaPrintAgent_SingleInstance_9111", createdNew)
-        If Not createdNew Then Return   ' sudah ada instance → keluar diam-diam
+        If Not createdNew Then Return   ' sudah ada instance → keluar diam-diam (dan tidak pernah memasang pembaruan)
 
         AppPaths.SetupLogging()   ' Console.WriteLine → file log (WinExe tak punya jendela console)
+
+        ' DA-04 (c): agen pertama baru menyala dan belum melayani apa pun → paket yang sudah terunduh
+        ' dipasang SEKARANG bila syaratnya terpenuhi (tanpa menunggu 10 menit). Bila memasang, proses
+        ' berakhir di dalam panggilan ini dan Velopack menyalakan versi baru.
+        Updater.MarkPrimaryInstance()
+        Updater.TryApplyWhenSafe(UpdateApplyTrigger.Startup)
+
         AutoStart.Enable()        ' daftar auto-start (HKCU Run) — agent jalan otomatis tiap login user
         RecipeCatalog.Load()      ' PR-12: benih → salinan terakhir-berhasil; server disegarkan oleh timer tray
         Application.EnableVisualStyles()

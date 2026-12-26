@@ -49,6 +49,13 @@ Friend Class TrayContext
         _updateTimer = New System.Windows.Forms.Timer() With {.Interval = 15000}
         AddHandler _updateTimer.Tick, AddressOf OnUpdateTick
         _updateTimer.Start()
+
+        ' DA-04 (c): syarat pasang ditanyakan tiap menit sejak agen menyala — bukan hanya sesudah
+        ' unduhan di proses ini. Paket yang terunduh sebelum agen dimatikan ikut terlihat, karena
+        ' keberadaannya dibaca dari Velopack (folder packages), bukan dari ingatan program.
+        _applyTimer = New System.Windows.Forms.Timer() With {.Interval = 60000}
+        AddHandler _applyTimer.Tick, AddressOf OnApplyTick
+        _applyTimer.Start()
     End Sub
 
     ' Ikon = ikon exe (di-set via <ApplicationIcon> = gamapos.ico). Fallback ke ikon sistem.
@@ -111,22 +118,15 @@ Friend Class TrayContext
             Catch
             End Try
         End If
-        If Updater.HasStagedUpdate() AndAlso _applyTimer Is Nothing Then
-            ' Terapkan sendiri saat menganggur ≥ 10 menit (K-16 #7) — dicek tiap menit.
-            _applyTimer = New System.Windows.Forms.Timer() With {.Interval = 60000}
-            AddHandler _applyTimer.Tick, AddressOf OnApplyTick
-            _applyTimer.Start()
-        End If
     End Function
 
     Private _applyTimer As System.Windows.Forms.Timer = Nothing
 
+    ' Tiap menit (UI thread): pasang paket terunduh bila aman. Seluruh syaratnya di
+    ' UpdateGate.DecideUpdateApply — menganggur 10 menit (K-16 #7), Pasang otomatis tidak berjalan,
+    ' dan tidak ada program lain yang hidup dari folder pemasangan (DA-04).
     Private Sub OnApplyTick(sender As Object, e As EventArgs)
-        If Not Updater.HasStagedUpdate() Then Return
-        If Not Program.IdleFor(TimeSpan.FromMinutes(10)) Then Return
-        If PrinterSetup.IsRunning() Then Return
-        If _applyTimer IsNot Nothing Then _applyTimer.Stop()
-        Updater.ApplyStagedAndRestart()
+        Updater.TryApplyWhenSafe(UpdateApplyTrigger.Periodic)
     End Sub
 
 End Class

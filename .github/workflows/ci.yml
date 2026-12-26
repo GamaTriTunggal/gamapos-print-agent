@@ -27,6 +27,16 @@ jobs:
           $hits = Select-String -Path src/SpikeTransport/*.vb -Pattern '/s /uninstall|printui|Remove-Printer|/dl ' |
                   Where-Object { $_.Line.TrimStart() -notmatch "^'" }
           if ($hits) { $hits | ForEach-Object { Write-Host $_ }; throw "jalur kode uninstall/hapus printer ditemukan" }
+      - name: Satu pintu pasang pembaruan (DA-04) — hanya Updater.TryApplyWhenSafe yang boleh memasang
+        shell: pwsh
+        run: |
+          $calls = @(Select-String -Path src/SpikeTransport/*.vb -Pattern 'ApplyUpdatesAndRestart|ApplyUpdatesAndExit|WaitExitThenApplyUpdates|UpdateExe\.Apply' |
+                     Where-Object { $_.Line.TrimStart() -notmatch "^'" })
+          $outside = @($calls | Where-Object { $_.Filename -ne 'Updater.vb' })
+          if ($outside.Count -gt 0 -or $calls.Count -ne 1) { $calls | ForEach-Object { Write-Host $_ }; throw "panggilan pasang pembaruan harus tepat satu, di Updater.vb" }
+          $off = @(Select-String -Path src/SpikeTransport/Program.vb -Pattern 'SetAutoApplyOnStartup\(False\)' |
+                   Where-Object { $_.Line.TrimStart() -notmatch "^'" })
+          if ($off.Count -ne 1) { throw "SetAutoApplyOnStartup(False) harus ada tepat sekali di Program.vb" }
       - name: Build (Release, net48)
         run: dotnet build src/SpikeTransport/SpikeTransport.vbproj -c Release --nologo
       - name: Gerbang schema v1/v2 tanpa printer

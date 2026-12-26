@@ -87,6 +87,7 @@ src/SpikeTransport/      → seluruh kode agent (nama folder warisan spike Juni 
   RecipeCatalog.vb       → katalog resep: benih → disk → server, verifikasi Ed25519, anti-rollback
   DeviceProbe.vb         → WMI: perangkat USB resep hadir? antrean online? (hanya alur Pasang Otomatis)
   Updater.vb, Tray.vb, AutoStart.vb, AppPaths.vb → auto-update Velopack, ikon tray, Run key HKCU, jalur data
+  UpdateGate.vb, InstallFolderProcesses.vb → syarat pasang pembaruan (fungsi murni, teruji) + daftar proses dari folder pemasangan
 fixtures/                → 17 sample JSON per jobType (uji Lapis 1 + smoke CI); fixtures/catalog/ = katalog uji v0 bertanda tangan
 reference/               → PDF "kebenaran" hasil cetak app VB.NET lama (pembanding visual)
 lib/                     → Microsoft.VisualBasic.PowerPacks.dll (di-vendor; bukan NuGet)
@@ -181,6 +182,37 @@ Exe berjalan dari folder berversi Velopack (`%LOCALAPPDATA%\GamaPrintAgent\curre
 Nota teks (PowerPacks) dicetak dengan mengganti printer default Windows **sesaat** lalu dikembalikan; label QR (PrintDocument)
 langsung menyasar printer peran.
 
+## Pembaruan diri (1.6.0 — papan `gamapos-go-2` `board-desktop-app`, DA-04 dan DA-08)
+
+Saat memasang pembaruan, Velopack mematikan **semua** proses yang exe-nya berada di folder pemasangan
+(`%LOCALAPPDATA%\GamaPrintAgent\`, termasuk `current\` dan `setup\`) lalu hanya menyalakan lagi program utama. Karena itu
+mengunduh dan memasang dipisah:
+
+- **Periksa + unduh** (`Updater.CheckAndStageAsync`): 15 dtk sesudah agen menyala, lalu tiap 6 jam. Paket hanya diunduh ke
+  `…\GamaPrintAgent\packages\`; tidak ada pemasangan di langkah ini.
+- **Pasang** hanya lewat satu pintu, `Updater.TryApplyWhenSafe`, yang ditanyakan saat agen pertama baru menyala dan tiap
+  menit sesudahnya. Syaratnya satu fungsi murni, `UpdateGate.DecideUpdateApply` (diuji di `ci/SchemaGateTests`).
+  Pembaruan terpasang hanya bila SEMUA baris ini benar:
+
+  | Syarat | Dibaca dari |
+  |---|---|
+  | Ada paket terunduh yang lebih baru dari versi terpasang | Velopack `UpdateManager.UpdatePendingRestart` (isi folder `packages`), bukan ingatan program — paket yang terunduh sebelum agen dimatikan ikut terlihat |
+  | Proses ini agen pertama | kunci agen tunggal di `Program.Main`; agen kedua tidak pernah memasang |
+  | Tidak sedang memeriksa/mengunduh | bendera di `Updater` (unduhan juga menulis ulang `Update.exe`) |
+  | Pasang Otomatis driver tidak berjalan | `PrinterSetup.IsRunning()` |
+  | Agen menganggur 10 menit (tanpa cetak / Pasang Otomatis) | hanya pemeriksaan berkala; saat baru menyala tidak menunggu |
+  | Tidak ada program LAIN yang hidup dari folder pemasangan | daftar proses Windows (`InstallFolderProcesses.vb`): jalur exe tiap proses dibandingkan dengan folder pemasangan; agen sendiri dikecualikan lewat nomor prosesnya. Daftar tidak terbaca = tidak memasang. Saat baru menyala diperiksa ulang paling lama 3 detik: peluncur Velopack (ikon → `Update.exe start`) masih hidup sesaat |
+  | Saat baru menyala: bukan dinyalakan ulang oleh Velopack | kait `OnRestarted`. Velopack menyalakan ulang agen juga bila pemasangan gagal; tanpa syarat ini agen berputar. Percobaan berikutnya lewat pemeriksaan berkala |
+
+- Pasang otomatis bawaan Velopack saat program dinyalakan **dimatikan** (`SetAutoApplyOnStartup(False)` di `Program.Main`).
+  Bawaannya menyala dan berjalan sebelum pemeriksaan agen kedua, sehingga exe agen mana pun yang dinyalakan akan memasang.
+  Jangan dicabut, dan jangan menambah panggilan `ApplyUpdatesAndRestart` / `WaitExitThenApplyUpdates` di tempat lain.
+- Versi 1.1.0 sampai 1.5.1 memanggil `WaitExitThenApplyUpdates` langsung sesudah unduh. Menurut kode Velopack 1.2.0,
+  `Update.exe` menunggu proses agen paling lama 60 detik lalu tetap memasang, jadi pembaruan terpasang kira-kira semenit
+  sesudah terunduh, bukan sesudah 10 menit menganggur. Pengamatannya di mesin uji = butir DA-02 papan.
+- Jejak: baris `Update: …` di `logs\agent-YYYYMMDD.log` (alasan belum memasang ditulis tiap kali alasannya berubah, hanya
+  nama berkas exe), dan catatan Velopack di `%LOCALAPPDATA%\velopack\velopack_GamaPrintAgent.log`.
+
 ## CI
 
 `.github/workflows/ci.yml` (windows-latest, tiap push/PR): grep larangan uninstall driver (aturan mutlak 2) → `dotnet build`
@@ -216,7 +248,8 @@ berlaku sebagai cadangan.
    `Releases/` gitignored).
 3. GitHub Release `vX.Y.Z` sebagai **PRE-RELEASE** dengan semua aset → PC uji pemilik → pilot Vin Jaya (PR-13) → promosi =
    hapus centang pre-release (bit identik, tanpa rebuild). Web menaut `releases/latest/download/GamaPrintAgent-win-Setup.exe`;
-   agent memperbarui diri dari `releases/latest` (Velopack, `GithubSource`) tiap 6 jam dan memasangnya saat menganggur.
+   agent mengunduh pembaruan dari `releases/latest` (Velopack, `GithubSource`) tiap 6 jam dan memasangnya saat aman
+   (§Pembaruan diri).
 4. Catat di `docs/release-journal.md` (siapa, kapan, versi, commit, isi, hasil pilot, promosi).
 
 Installer belum bertanda tangan penerbit (SmartScreen "Unknown publisher" — T-5 papan printer): toko dipandu bergambar

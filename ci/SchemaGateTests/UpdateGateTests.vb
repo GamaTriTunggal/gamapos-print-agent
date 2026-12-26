@@ -1,0 +1,268 @@
+' DA-04 (gamapos-go-2 papan board-desktop-app): pembaruan agen hanya terpasang
+' saat aman. Yang diuji di sini fungsi murni UpdateGate.vb (tanpa Velopack, tanpa
+' daftar proses Windows). Bukti di mesin uji Windows = butir papan tersendiri.
+Option Strict On
+Option Explicit On
+
+Imports System
+Imports System.Collections.Generic
+Imports System.Linq
+
+Module UpdateGateTests
+    Friend Sub Run()
+        CheckEveryCombination()
+        CheckReasons()
+        CheckPathInsideFolder()
+        CheckInstallFolderScan()
+        Console.WriteLine("Update gate (DA-04): apply decision over every fact combination, reasons and install-folder scan passed (not a Windows update run).")
+    End Sub
+
+    ' Seluruh kombinasi fakta dibandingkan dengan aturan papan yang ditulis ulang
+    ' secara terpisah: memasang HANYA bila agen pertama, ada paket terunduh, tidak
+    ' sedang mengunduh, Pasang otomatis diam, daftar proses terbaca, tidak ada
+    ' program lain dari folder pemasangan, dan (baru menyala: bukan dinyalakan
+    ' ulang oleh Velopack | berkala: menganggur >= 10 menit).
+    Private Sub CheckEveryCombination()
+        Dim flags As Boolean() = {False, True}
+        Dim idles As TimeSpan() = {
+            TimeSpan.Zero, TimeSpan.FromSeconds(1), TimeSpan.FromMinutes(10) - TimeSpan.FromMilliseconds(1),
+            TimeSpan.FromMinutes(10), TimeSpan.FromMinutes(11), TimeSpan.FromDays(3)}
+        Dim counts As Integer() = {0, 1, 2}
+        Dim total As Integer = 0
+        Dim applied As Integer = 0
+        For Each trigger In {UpdateApplyTrigger.Startup, UpdateApplyTrigger.Periodic}
+            For Each primary In flags
+                For Each pending In flags
+                    For Each restarted In flags
+                        For Each downloading In flags
+                            For Each setup In flags
+                                For Each idle In idles
+                                    For Each scanOk In flags
+                                        For Each others In counts
+                                            Dim facts As New UpdateApplyFacts With {
+                                                .Trigger = trigger, .IsPrimaryInstance = primary, .HasPendingUpdate = pending,
+                                                .RestartedByUpdater = restarted, .DownloadInProgress = downloading,
+                                                .SetupRunning = setup, .IdleTime = idle, .ProcessScanOk = scanOk,
+                                                .OtherProcessCount = others}
+                                            Dim timing As Boolean = If(trigger = UpdateApplyTrigger.Startup,
+                                                                       Not restarted, idle >= TimeSpan.FromMinutes(10))
+                                            Dim expected As Boolean = primary AndAlso pending AndAlso Not downloading AndAlso
+                                                Not setup AndAlso scanOk AndAlso others = 0 AndAlso timing
+                                            Dim actual As UpdateApplyDecision = DecideUpdateApply(facts)
+                                            If (actual = UpdateApplyDecision.Apply) <> expected Then
+                                                Throw New InvalidOperationException("Syarat pasang salah: " & Describe(facts) & " -> " & actual.ToString())
+                                            End If
+                                            total += 1
+                                            If expected Then applied += 1
+                                        Next
+                                    Next
+                                Next
+                            Next
+                        Next
+                    Next
+                Next
+            Next
+        Next
+        ' 2 pemicu x 2^5 x 6 lama menganggur x 2 x 3 = 2304; yang boleh memasang:
+        ' baru menyala 6 (lama menganggur tidak dihitung) + berkala 2 x 3 (dua nilai "dinyalakan ulang", tiga lama >= 10 menit).
+        If total <> 2304 OrElse applied <> 12 Then
+            Throw New InvalidOperationException("Jumlah kombinasi syarat pasang berubah: " & total & " / " & applied)
+        End If
+        If RequiredIdle <> TimeSpan.FromMinutes(10) Then Throw New InvalidOperationException("Lama menganggur bukan 10 menit.")
+        If DecideUpdateApply(Nothing) <> UpdateApplyDecision.NoPendingUpdate Then
+            Throw New InvalidOperationException("Fakta kosong tidak boleh memasang.")
+        End If
+    End Sub
+
+    ' Alasan yang dicatat di log: satu perubahan dari keadaan aman = satu alasan,
+    ' dan urutan pemeriksaan bila beberapa syarat gagal bersamaan.
+    Private Sub CheckReasons()
+        ExpectDecision("berkala aman", Safe(UpdateApplyTrigger.Periodic), UpdateApplyDecision.Apply)
+        ExpectDecision("baru menyala aman", Safe(UpdateApplyTrigger.Startup), UpdateApplyDecision.Apply)
+
+        ' Baru menyala: tidak menunggu menganggur.
+        Dim startup As UpdateApplyFacts = Safe(UpdateApplyTrigger.Startup)
+        startup.IdleTime = TimeSpan.Zero
+        ExpectDecision("baru menyala tanpa menunggu", startup, UpdateApplyDecision.Apply)
+
+        For Each trigger In {UpdateApplyTrigger.Startup, UpdateApplyTrigger.Periodic}
+            Dim f As UpdateApplyFacts = Safe(trigger)
+            f.IsPrimaryInstance = False
+            ExpectDecision("agen kedua " & trigger.ToString(), f, UpdateApplyDecision.NotPrimaryInstance)
+
+            f = Safe(trigger)
+            f.HasPendingUpdate = False
+            ExpectDecision("tanpa paket " & trigger.ToString(), f, UpdateApplyDecision.NoPendingUpdate)
+
+            f = Safe(trigger)
+            f.DownloadInProgress = True
+            ExpectDecision("sedang mengunduh " & trigger.ToString(), f, UpdateApplyDecision.DownloadInProgress)
+
+            f = Safe(trigger)
+            f.SetupRunning = True
+            ExpectDecision("Pasang otomatis berjalan " & trigger.ToString(), f, UpdateApplyDecision.SetupRunning)
+
+            f = Safe(trigger)
+            f.ProcessScanOk = False
+            ExpectDecision("daftar proses tidak terbaca " & trigger.ToString(), f, UpdateApplyDecision.ProcessScanFailed)
+
+            f = Safe(trigger)
+            f.OtherProcessCount = 1
+            ExpectDecision("program lain hidup " & trigger.ToString(), f, UpdateApplyDecision.OtherProcessRunning)
+
+            ' Agen kedua menang atas segalanya: ia tidak pernah memasang walau semua syarat lain terpenuhi.
+            f = Safe(trigger)
+            f.IsPrimaryInstance = False
+            f.OtherProcessCount = 0
+            f.IdleTime = TimeSpan.FromDays(1)
+            ExpectDecision("agen kedua, semua aman " & trigger.ToString(), f, UpdateApplyDecision.NotPrimaryInstance)
+        Next
+
+        ' Berkala: 9 menit 59 detik belum, 10 menit tepat sudah.
+        Dim periodic As UpdateApplyFacts = Safe(UpdateApplyTrigger.Periodic)
+        periodic.IdleTime = TimeSpan.FromSeconds(599)
+        ExpectDecision("belum 10 menit", periodic, UpdateApplyDecision.NotIdle)
+        periodic.IdleTime = TimeSpan.FromSeconds(600)
+        ExpectDecision("tepat 10 menit", periodic, UpdateApplyDecision.Apply)
+
+        ' Dinyalakan ulang Velopack: tidak memasang saat menyala (anti berputar), tetapi
+        ' pemeriksaan berkala tetap boleh mencoba lagi.
+        Dim restarted As UpdateApplyFacts = Safe(UpdateApplyTrigger.Startup)
+        restarted.RestartedByUpdater = True
+        ExpectDecision("dinyalakan ulang Velopack, baru menyala", restarted, UpdateApplyDecision.RestartedByUpdater)
+        restarted.Trigger = UpdateApplyTrigger.Periodic
+        ExpectDecision("dinyalakan ulang Velopack, berkala", restarted, UpdateApplyDecision.Apply)
+
+        ' Skenario mesin uji DA-04 (1)-(4) sebagai fakta.
+        Dim windowOpen As UpdateApplyFacts = Safe(UpdateApplyTrigger.Periodic)
+        windowOpen.OtherProcessCount = 1
+        windowOpen.IdleTime = TimeSpan.FromMinutes(15)
+        ExpectDecision("DA-04 (1) program kedua hidup 15 menit", windowOpen, UpdateApplyDecision.OtherProcessRunning)
+        Dim second As UpdateApplyFacts = Safe(UpdateApplyTrigger.Startup)
+        second.IsPrimaryInstance = False
+        second.OtherProcessCount = 2
+        ExpectDecision("DA-04 (2) exe agen dinyalakan lagi", second, UpdateApplyDecision.NotPrimaryInstance)
+        windowOpen.OtherProcessCount = 0
+        ExpectDecision("DA-04 (3) program kedua ditutup", windowOpen, UpdateApplyDecision.Apply)
+        Dim cold As UpdateApplyFacts = Safe(UpdateApplyTrigger.Startup)
+        cold.IdleTime = TimeSpan.Zero
+        ExpectDecision("DA-04 (4) agen dinyalakan tanpa program kedua", cold, UpdateApplyDecision.Apply)
+        cold.OtherProcessCount = 1
+        ExpectDecision("agen dinyalakan saat program kedua hidup", cold, UpdateApplyDecision.OtherProcessRunning)
+
+        ' Beberapa syarat gagal bersamaan: alasan pertama menurut urutan pemeriksaan.
+        Dim many As UpdateApplyFacts = Safe(UpdateApplyTrigger.Periodic)
+        many.DownloadInProgress = True
+        many.SetupRunning = True
+        many.IdleTime = TimeSpan.Zero
+        many.ProcessScanOk = False
+        many.OtherProcessCount = 3
+        ExpectDecision("urutan: unduh dulu", many, UpdateApplyDecision.DownloadInProgress)
+        many.DownloadInProgress = False
+        ExpectDecision("urutan: Pasang otomatis", many, UpdateApplyDecision.SetupRunning)
+        many.SetupRunning = False
+        ExpectDecision("urutan: menganggur", many, UpdateApplyDecision.NotIdle)
+        many.IdleTime = TimeSpan.FromHours(1)
+        ExpectDecision("urutan: daftar proses", many, UpdateApplyDecision.ProcessScanFailed)
+        many.ProcessScanOk = True
+        ExpectDecision("urutan: program lain", many, UpdateApplyDecision.OtherProcessRunning)
+    End Sub
+
+    Private Sub CheckPathInsideFolder()
+        Dim root As String = "C:\Users\Kasir\AppData\Local\GamaPrintAgent"
+        For Each inside In {
+            root & "\current\GamaPrintAgent.SpikeTransport.exe",
+            root & "\current\GamaPOS.exe",
+            root & "\Update.exe",
+            root & "\setup\TM-U220-golden.exe",
+            root & "\current\sub\deep\tool.exe",
+            "c:\users\kasir\appdata\local\gamaprintagent\CURRENT\gamapos.EXE",
+            "C:/Users/Kasir/AppData/Local/GamaPrintAgent/current/GamaPOS.exe",
+            "  " & root & "\current\GamaPOS.exe  "}
+            If Not IsPathInsideFolder(inside, root) Then Throw New InvalidOperationException("Jalur di dalam folder tidak dikenali: " & inside)
+            If Not IsPathInsideFolder(inside, root & "\") OrElse Not IsPathInsideFolder(inside, root.Replace("\"c, "/"c) & "/") Then
+                Throw New InvalidOperationException("Folder dengan garis miring penutup tidak dikenali: " & inside)
+            End If
+        Next
+        For Each outside In {
+            "C:\Users\Kasir\AppData\Local\GamaPrintAgent2\current\GamaPOS.exe",
+            "C:\Users\Kasir\AppData\Local\GamaPrintAgent.old\Update.exe",
+            "C:\Users\Kasir\AppData\Local\GamaPrintAgent",
+            "C:\Users\Kasir\AppData\Local\GamaPrintAgent\",
+            "C:\Users\Kasir\AppData\Local\Google\Chrome\Application\chrome.exe",
+            "C:\Windows\System32\spoolsv.exe",
+            "D:\Users\Kasir\AppData\Local\GamaPrintAgent\current\GamaPOS.exe",
+            "GamaPrintAgent\current\GamaPOS.exe",
+            "", "   ", Nothing}
+            If IsPathInsideFolder(outside, root) Then Throw New InvalidOperationException("Jalur di luar folder dianggap di dalam: " & If(outside, "(kosong)"))
+        Next
+        For Each emptyFolder In {"", "   ", "\", "/", Nothing}
+            If IsPathInsideFolder(root & "\current\GamaPOS.exe", emptyFolder) Then
+                Throw New InvalidOperationException("Folder kosong tidak boleh memuat apa pun.")
+            End If
+        Next
+    End Sub
+
+    Private Sub CheckInstallFolderScan()
+        Dim root As String = "C:\Users\Kasir\AppData\Local\GamaPrintAgent"
+        Dim agent As New RunningProcess With {.ProcessId = 100, .ExePath = root & "\current\GamaPrintAgent.SpikeTransport.exe"}
+        Dim chrome As New RunningProcess With {.ProcessId = 200, .ExePath = "C:\Program Files\Google\Chrome\Application\chrome.exe"}
+        Dim window As New RunningProcess With {.ProcessId = 300, .ExePath = root & "\current\GamaPOS.exe"}
+        Dim secondAgent As New RunningProcess With {.ProcessId = 400, .ExePath = root & "\current\GamaPrintAgent.SpikeTransport.exe"}
+        Dim installer As New RunningProcess With {.ProcessId = 500, .ExePath = root & "\setup\TM-U220-golden.exe"}
+        Dim unreadable As New RunningProcess With {.ProcessId = 4, .ExePath = Nothing}
+
+        ' Hanya agen sendiri: aman.
+        Dim scan As InstallFolderScan = ScanInstallFolder({agent, chrome, unreadable, Nothing}, root, 100)
+        If Not scan.Ok OrElse scan.Others.Count <> 0 Then Throw New InvalidOperationException("Agen sendiri terhitung program lain.")
+
+        ' Program kedua, agen kedua, dan installer driver dari folder pemasangan = program lain.
+        scan = ScanInstallFolder({chrome, agent, window, secondAgent, installer}, root, 100)
+        If Not scan.Ok OrElse Not scan.Others.Select(Function(p) p.ProcessId).SequenceEqual({300, 400, 500}) Then
+            Throw New InvalidOperationException("Program lain dari folder pemasangan tidak terhitung.")
+        End If
+
+        ' Agen sendiri dikenali dari nomor proses, bukan nama berkas.
+        scan = ScanInstallFolder({agent, secondAgent}, root, 400)
+        If Not scan.Ok OrElse scan.Others.Count <> 1 OrElse scan.Others(0).ProcessId <> 100 Then
+            Throw New InvalidOperationException("Agen sendiri tidak dikenali dari nomor prosesnya.")
+        End If
+
+        ' Agen sendiri tidak ditemukan di folder (daftar kosong, jalur tidak cocok, folder salah): tidak bisa dipercaya.
+        For Each untrusted In {
+            ScanInstallFolder(Array.Empty(Of RunningProcess)(), root, 100),
+            ScanInstallFolder(Nothing, root, 100),
+            ScanInstallFolder({chrome, window}, root, 100),
+            ScanInstallFolder({agent, window}, "", 100),
+            ScanInstallFolder({agent, window}, "C:\Lain", 100)}
+            If untrusted.Ok Then Throw New InvalidOperationException("Daftar proses tanpa agen sendiri dianggap terpercaya.")
+        Next
+        ' ... dan keadaan itu tidak memasang.
+        Dim facts As UpdateApplyFacts = Safe(UpdateApplyTrigger.Periodic)
+        Dim lost As InstallFolderScan = ScanInstallFolder({chrome}, root, 100)
+        facts.ProcessScanOk = lost.Ok
+        facts.OtherProcessCount = lost.Others.Count
+        ExpectDecision("agen sendiri tidak terlihat", facts, UpdateApplyDecision.ProcessScanFailed)
+    End Sub
+
+    ' Keadaan yang memenuhi semua syarat untuk pemicu itu.
+    Private Function Safe(trigger As UpdateApplyTrigger) As UpdateApplyFacts
+        Return New UpdateApplyFacts With {
+            .Trigger = trigger, .IsPrimaryInstance = True, .HasPendingUpdate = True, .RestartedByUpdater = False,
+            .DownloadInProgress = False, .SetupRunning = False, .IdleTime = TimeSpan.FromMinutes(10),
+            .ProcessScanOk = True, .OtherProcessCount = 0}
+    End Function
+
+    Private Sub ExpectDecision(name As String, facts As UpdateApplyFacts, expected As UpdateApplyDecision)
+        Dim actual As UpdateApplyDecision = DecideUpdateApply(facts)
+        If actual <> expected Then
+            Throw New InvalidOperationException(name & ": " & actual.ToString() & " != " & expected.ToString() & " (" & Describe(facts) & ")")
+        End If
+    End Sub
+
+    Private Function Describe(f As UpdateApplyFacts) As String
+        Return f.Trigger.ToString() & " primary=" & f.IsPrimaryInstance & " pending=" & f.HasPendingUpdate &
+            " restarted=" & f.RestartedByUpdater & " downloading=" & f.DownloadInProgress & " setup=" & f.SetupRunning &
+            " idle=" & f.IdleTime.ToString() & " scanOk=" & f.ProcessScanOk & " others=" & f.OtherProcessCount
+    End Function
+End Module
