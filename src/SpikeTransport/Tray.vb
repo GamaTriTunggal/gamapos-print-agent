@@ -141,7 +141,7 @@ Friend Class TrayContext
                              CLng(Math.Floor(Program.IdleTime().TotalMinutes)).ToString() & " menit")
             Return
         End If
-        Updater.TryApplyWhenSafe(UpdateApplyTrigger.Periodic)
+        Updater.TryApplyWhenSafe(UpdateApplyRequest.Periodic)
     End Sub
 
 End Class

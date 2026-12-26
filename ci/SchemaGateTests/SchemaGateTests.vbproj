@@ -28,5 +28,7 @@
     <Compile Include="../../src/SpikeTransport/StatusModel.vb" Link="StatusModel.vb" />
     <Compile Include="../../src/SpikeTransport/UpdateGate.vb" Link="UpdateGate.vb" />
     <Compile Include="../../src/SpikeTransport/InstallFolderProcesses.vb" Link="InstallFolderProcesses.vb" />
+    <Compile Include="../../src/SpikeTransport/WindowLaunchGate.vb" Link="WindowLaunchGate.vb" />
+    <Compile Include="../../src/PosWindow/WindowRules.vb" Link="WindowRules.vb" />
   </ItemGroup>
 </Project>

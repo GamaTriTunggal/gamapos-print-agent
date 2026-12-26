@@ -1,0 +1,72 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Jendela GamaPOS PERCOBAAN (papan gamapos-go-2 board-desktop-app, Tahap 2, DA-10).
+       Program kedua di paket yang sama dengan agen cetak (pack.ps1 -ExtraProjects); program utama
+       paket tetap agen. Proyek ini TIDAK memuat Velopack dan tidak menjalankan siklus hidupnya
+       (dijaga langkah CI "Satu pintu pasang pembaruan"). Tidak dirilis ke toko. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <RootNamespace>GamaPos.Window</RootNamespace>
+    <AssemblyName>GamaPOS</AssemblyName>
+    <StartupObject>GamaPos.Window.Program</StartupObject>
+    <ApplicationIcon>..\..\gamapos.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- AnyCPU ditulis TERANG. Tanpa ini, di Windows SDK .NET memilih sendiri RID win7-x86 untuk exe
+         .NET Framework yang paketnya membawa pustaka asli (Microsoft.NET.RuntimeIdentifierInference.targets):
+         hasil bangun lalu hanya berisi pemuat WebView2 x86, dan proses 64-bit mencari WebView2Loader.dll
+         lewat PATH (terlihat di run CI 51944435982: yang termuat milik Windows Performance Toolkit).
+         Dengan AnyCPU, paket WebView2 menyalin pemuat x86, x64, dan arm64 ke runtimes\win-*\native\ dan
+         Microsoft.Web.WebView2.Core.dll memilih yang cocok saat berjalan. Hasil bangun Linux dan Windows sama. -->
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <LangVersion>latest</LangVersion>
+    <OptionStrict>On</OptionStrict>
+    <OptionExplicit>On</OptionExplicit>
+    <OptionInfer>On</OptionInfer>
+    <Product>GamaPOS</Product>
+    <AssemblyTitle>GamaPOS</AssemblyTitle>
+    <!-- Dokumentasi XML paket NuGet tidak ikut ke hasil bangun (tidak dipakai saat berjalan). -->
+    <AllowedReferenceRelatedFileExtensions>.pdb</AllowedReferenceRelatedFileExtensions>
+  </PropertyGroup>
+
+  <!-- Versi SATU sumber (aturan mutlak 5): <Version> di src/SpikeTransport/SpikeTransport.vbproj.
+       Jendela membaca angka yang sama; tidak ada angka versi kedua di sini. -p:Version=... dari
+       baris perintah (pack.ps1 -StampVersion) tetap menang seperti pada proyek agen. -->
+  <PropertyGroup Condition="'$(Version)' == ''">
+    <AgentProjectText>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)..\SpikeTransport\SpikeTransport.vbproj'))</AgentProjectText>
+    <Version>$([System.Text.RegularExpressions.Regex]::Match($(AgentProjectText), '&lt;Version&gt;([0-9]+\.[0-9]+\.[0-9]+)&lt;/Version&gt;').Groups.get_Item(1).Value)</Version>
+    <AgentProjectText></AgentProjectText>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <!-- Kontrol WebView2 resmi Microsoft. Versi stabil yang catatan rilisnya menyebut Runtime 159
+         (mesin uji berisi Runtime 159.0.4402.78): semua API di SDK ini ada di Runtime itu. -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
+  </ItemGroup>
+
+  <!-- Paket NuGet WebView2 membawa tiga pustaka; jendela ini WinForms, pustaka WPF tidak dipakai
+       dan tidak ikut ke hasil bangun / paket. -->
+  <Target Name="RemoveUnusedWebView2Wpf" AfterTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <ReferenceCopyLocalPaths Remove="@(ReferenceCopyLocalPaths)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
+  <Target Name="RemoveUnusedWebView2WpfFromPublish" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Gerbang bangun: versi harus terbaca dari proyek agen. -->
+  <Target Name="CheckWindowVersion" BeforeTargets="CoreCompile">
+    <Error Condition="'$(Version)' == ''" Text="Versi jendela tidak terbaca dari src/SpikeTransport/SpikeTransport.vbproj (&lt;Version&gt;X.Y.Z&lt;/Version&gt;)." />
+  </Target>
+
+</Project>

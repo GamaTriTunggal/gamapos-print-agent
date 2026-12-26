@@ -48,6 +48,26 @@ jobs:
           $off = @(Select-String -Path src/SpikeTransport/Program.vb -Pattern 'SetAutoApplyOnStartup\(False\)' |
                    Where-Object { $_.Line.TrimStart() -notmatch "^'" })
           if ($off.Count -ne 1) { throw "SetAutoApplyOnStartup(False) harus ada tepat sekali di Program.vb" }
+          # DA-11: agen yang baru menyalakan jendela GamaPOS tidak memasang pada nyala itu. Keputusannya
+          # (UpdateGate.DecideUpdateApply) DAN sambungannya — jendela dinyalakan hanya bila keputusannya "buka",
+          # sebelum pintu pasang ditanya, dan hasilnya sampai ke fakta syarat pasang — kini satu fungsi yang
+          # dijalankan uji dengan I/O tiruan (UpdateApplyRequest.RunPrimaryStartup; UpdateGateTests.CheckPrimaryStartupSequence,
+          # langkah "Gerbang schema" dan "Syarat pasang ... .NET Framework 4.8" di bawah). Permintaan pasang saat
+          # menyala hanya bisa dibuat fungsi itu (pembuatnya Private), jadi Program.Main tidak bisa bertanya ke
+          # pintu pasang di luar urutannya: itu dijaga kompilator, bukan pola teks.
+          # Yang TIDAK terjangkau uji mana pun di CI (agen di sini tidak dipasang lewat Velopack, dan Updater.vb
+          # tidak bisa dibangun tanpa Velopack) dan karena itu masih dijaga pencocokan teks, menggantikan dua pola
+          # lama: kedua UJUNG sambungan memakai fungsi yang teruji itu. (1) Program.Main memanggilnya tepat sekali,
+          # dengan penyala jendela dan pintu pasang yang sungguhan; (2) pintu pasang membuat faktanya dari
+          # permintaan (NewFacts) dan tidak menulis pemicu atau tanda jendela sendiri. Bukti berjalannya di mesin
+          # uji Windows (DA-21).
+          $startup = @(Select-String -Path src/SpikeTransport/Program.vb -Pattern '^\s*UpdateApplyRequest\.RunPrimaryStartup\(windowDecision, AddressOf WindowLauncher\.Launch, AddressOf Updater\.TryApplyWhenSafe\)\s*$')
+          $anyStartup = @(Select-String -Path src/SpikeTransport/Program.vb -Pattern 'RunPrimaryStartup' | Where-Object { $_.Line.TrimStart() -notmatch "^'" })
+          if ($startup.Count -ne 1 -or $anyStartup.Count -ne 1) { throw "Program.vb harus memanggil UpdateApplyRequest.RunPrimaryStartup(windowDecision, AddressOf WindowLauncher.Launch, AddressOf Updater.TryApplyWhenSafe) tepat sekali (urutan nyala agen pertama, DA-11)" }
+          $facts = @(Select-String -Path src/SpikeTransport/Updater.vb -Pattern '^\s*Dim facts As UpdateApplyFacts = request\.NewFacts\(\)\s*$')
+          $ownFacts = @(Select-String -Path src/SpikeTransport/Updater.vb -Pattern 'New UpdateApplyFacts|\.WindowOpenedAtStartup\s*=|\.Trigger\s*=' |
+                        Where-Object { $_.Line.TrimStart() -notmatch "^'" })
+          if ($facts.Count -ne 1 -or $ownFacts.Count -ne 0) { $ownFacts | ForEach-Object { Write-Host $_ }; throw "Updater.vb harus membuat fakta syarat pasang dari request.NewFacts() dan tidak menulis pemicu atau tanda jendela sendiri (DA-11)" }
       # Versi Velopack di vbproj menentukan pustaka di dalam agen DAN alat pembuat paket (ci/install-vpk.ps1):
       # menaikkannya mengganti Setup.exe dan Update.exe di semua toko. Karena itu harus cocok dengan versi yang
       # dicatat disetujui di jurnal rilis; menaikkannya = ubah vbproj dan baris jurnal itu, dengan alasannya.
@@ -60,13 +80,33 @@ jobs:
           $recorded = $approved[0].Matches[0].Groups[1].Value
           if ($recorded -ne $wanted) { throw "Velopack di vbproj ($wanted) belum disetujui di jurnal rilis ($recorded): catat keputusannya di docs/release-journal.md bagian Catatan gerbang" }
           Write-Host "Velopack $wanted = versi yang disetujui di jurnal rilis."
+      # Jendela GamaPOS PERCOBAAN (Tahap 2 papan desktop-app). Pagar papan: dari mesin uji tidak pernah
+      # masuk produksi — alamat bawaannya staging, dan alamat produksi tidak ditulis di proyek itu sama sekali.
+      - name: Jendela percobaan — alamat bawaan staging, alamat produksi tidak ada di proyeknya
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem src/PosWindow -Recurse -File | Where-Object { $_.FullName -notmatch '[\\/](bin|obj)[\\/]' }
+          if (@($files).Count -lt 5) { throw "pemindaian src/PosWindow tidak menemukan berkas" }
+          $production = @($files | Select-String -Pattern 'app\.gamapos\.id')
+          if ($production.Count -gt 0) { $production | ForEach-Object { Write-Host $_ }; throw "alamat produksi tertulis di proyek jendela percobaan" }
+          $default = @(Select-String -Path src/PosWindow/WindowRules.vb -CaseSensitive -Pattern '^\s*Friend Const DefaultStartUrl As String = "https://staging\.gamapos\.id/"\s*$')
+          if ($default.Count -ne 1) { throw "alamat bawaan jendela percobaan harus https://staging.gamapos.id/ (WindowRules.DefaultStartUrl)" }
+          # Halaman tidak diberi jalan memanggil program di komputer: tidak ada host object, tidak ada penerima web message.
+          $bridge = @($files | Where-Object { $_.Extension -eq '.vb' } |
+                      Select-String -Pattern 'AddHostObjectToScript|WebMessageReceived|PostWebMessage|AddScriptToExecuteOnDocumentCreated' |
+                      Where-Object { $_.Line.TrimStart() -notmatch "^'" })
+          if ($bridge.Count -gt 0) { $bridge | ForEach-Object { Write-Host $_ }; throw "proyek jendela memakai jalur halaman ke program" }
+          Write-Host "Jendela percobaan: bawaan staging; $(@($files).Count) berkas dipindai."
       - name: Build (Release, net48)
         run: dotnet build src/SpikeTransport/SpikeTransport.vbproj -c Release --nologo
+      - name: Build jendela percobaan (Release, net48)
+        run: dotnet build src/PosWindow/PosWindow.vbproj -c Release --nologo
       - name: Gerbang schema v1/v2 tanpa printer
         run: dotnet run --project ci/SchemaGateTests/SchemaGateTests.vbproj -c Release -- fixtures
       # Uji syarat pasang yang sama, di runtime agen: pengurai alamat (System.Uri) dan pembacaan jalur
-      # proses .NET Framework 4.8 berbeda dari .NET 8 yang menjalankan langkah di atas.
-      - name: Syarat pasang pembaruan di .NET Framework 4.8 (runtime agen)
+      # proses .NET Framework 4.8 berbeda dari .NET 8 yang menjalankan langkah di atas. Sejak Tahap 2
+      # proyek uji ini juga memuat keputusan "buka jendela" (DA-11) dan aturan jendela GamaPOS.
+      - name: Syarat pasang pembaruan + aturan jendela di .NET Framework 4.8 (runtime agen dan jendela)
         run: dotnet run --project ci/UpdateGateNet48Tests/UpdateGateNet48Tests.vbproj -c Release
       - name: Smoke (listener :9111, bentuk endpoint, 17 fixtures ke printer virtual)
         shell: pwsh
@@ -139,5 +179,86 @@ jobs:
         with:
           name: test-package-github-path-${{ steps.pack.outputs.github_path_version }}
           path: Releases-github-path/
+          if-no-files-found: error
+          retention-days: 30
+
+  # Tahap 2 papan desktop-app: jendela GamaPOS PERCOBAAN dinyalakan sungguhan di desktop runner
+  # (ci/window-smoke.ps1). Yang dibuktikan: jendela terbuka dengan WebView2, folder datanya di
+  # %LOCALAPPDATA%\GamaPrintAgent\window\, satu proses jendela, pulih sesudah proses WebView2 dimatikan,
+  # pesan "tanpa WebView2", penolakan alamat uji di luar gamapos.id, penolakan alamat uji ke host
+  # produksi (pagar papan), coba-lagi-sendiri saat komponen WebView2 gagal dibuat atau halamannya gagal
+  # diminta (kegagalan buatan lewat setelan uji), dan pengenal taskbar di tiap nyala. "Halaman dimuat"
+  # dituntut dari catatan jendela dan hanya dihitung untuk navigasi yang BERHASIL: job ini merah bila
+  # staging tidak bisa dibuka dari runner. Tombol "Pasang WebView2" ditekan lewat kode produk: pemasang resmi Microsoft
+  # terunduh, tanda tangannya lolos, dan ia dijalankan dengan "/silent /install" (runner sudah punya
+  # WebView2: bukan bukti pemasangan dari keadaan kosong). Halaman yang dibuka hanya halaman masuk
+  # staging; tidak ada yang diketik. Tombol kasir, login, cetak, ikon, dan pembaruan dibuktikan di
+  # mesin uji (DA-11 sampai DA-26), bukan di sini.
+  window-smoke:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Build jendela percobaan (Release, net48)
+        run: dotnet build src/PosWindow/PosWindow.vbproj -c Release --nologo
+      - name: Smoke jendela (WebView2 sungguhan di runner)
+        shell: powershell
+        run: ./ci/window-smoke.ps1 -Exe src/PosWindow/bin/Release/net48/GamaPOS.exe -OutDir window-smoke
+      - name: Unggah potret layar dan catatan jendela
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: window-smoke
+          path: window-smoke/
+          if-no-files-found: ignore
+
+  # Tahap 2 papan desktop-app (DA-10, DA-11) lewat jalur DA-09: paket PERCOBAAN berisi dua program —
+  # agen cetak (program utama, tidak berubah) dan jendela GamaPOS — berjudul GamaPOS, pengenal paket
+  # tetap GamaPrintAgent, prasyarat tetap .NET Framework 4.8 saja (WebView2 BUKAN prasyarat paket:
+  # Velopack memeriksa prasyarat juga saat pembaruan). Dua versi berurutan, X.Y.Z-trial.N.1 dan
+  # X.Y.Z-trial.N.2: menurut aturan SemVer keduanya di atas semua paket uji "test" job di atas dan di
+  # bawah rilis X.Y.Z sungguhan. Hanya berkas hasil run; job ini tidak punya izin menulis ke repo,
+  # jadi tidak bisa membuat rilis atau tag. Jendela percobaan membuka staging dan TIDAK dirilis ke toko.
+  trial-window-package:
+    if: >-
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+      && (github.event_name != 'workflow_dispatch' || inputs.test_version == '')
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Pasang vpk (versi = paket NuGet Velopack di vbproj)
+        shell: pwsh
+        run: ./ci/install-vpk.ps1
+      - name: Paket percobaan jendela GamaPOS (pack.ps1, tanpa rilis)
+        id: pack
+        shell: pwsh
+        run: >-
+          ./ci/test-package.ps1 -Label trial -WithoutGithubPath -PackTitle "GamaPOS"
+          -ExtraProjects src/PosWindow/PosWindow.vbproj
+          -MustContain GamaPOS.exe,GamaPOS.exe.config,Microsoft.Web.WebView2.Core.dll,Microsoft.Web.WebView2.WinForms.dll,runtimes/win-x64/native/WebView2Loader.dll,runtimes/win-x86/native/WebView2Loader.dll,runtimes/win-arm64/native/WebView2Loader.dll
+          -MustNotContain WebView2Loader.dll,Microsoft.Web.WebView2.Wpf.dll,Microsoft.Web.WebView2.Core.xml
+      - name: Simpan paket percobaan
+        uses: actions/upload-artifact@v4
+        with:
+          name: trial-window-${{ steps.pack.outputs.version }}
+          path: Releases/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Simpan paket percobaan versi berikutnya
+        uses: actions/upload-artifact@v4
+        with:
+          name: trial-window-next-${{ steps.pack.outputs.next_version }}
+          path: Releases-next/
           if-no-files-found: error
           retention-days: 30
