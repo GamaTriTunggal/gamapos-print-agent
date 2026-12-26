@@ -23,7 +23,6 @@ param(
 )
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 
 $exePath  = (Resolve-Path $Exe).Path
 $dataDir  = Join-Path $env:LOCALAPPDATA "GamaPrintAgent"
@@ -100,15 +99,43 @@ function Save-Screen([string]$Name) {
     } catch { Write-Host "potret layar $Name tidak tersimpan: $($_.Exception.Message)" -ForegroundColor Yellow }
 }
 
+# Teks tombol di jendela utama proses, dibaca langsung dari Windows (EnumChildWindows + GetWindowText).
+Add-Type -TypeDefinition @"
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class GamaSmokeWindows {
+    private delegate bool EnumProc(IntPtr window, IntPtr parameter);
+    [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, EnumProc callback, IntPtr parameter);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr window, StringBuilder text, int max);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, StringBuilder text, int max);
+    public static string[] ChildTexts(IntPtr parent, string classPart) {
+        var found = new List<string>();
+        EnumChildWindows(parent, delegate(IntPtr window, IntPtr parameter) {
+            var name = new StringBuilder(256);
+            GetClassName(window, name, name.Capacity);
+            if (name.ToString().IndexOf(classPart, StringComparison.OrdinalIgnoreCase) >= 0) {
+                var text = new StringBuilder(512);
+                GetWindowText(window, text, text.Capacity);
+                found.Add(text.ToString());
+            }
+            return true;
+        }, IntPtr.Zero);
+        return found.ToArray();
+    }
+}
+"@
+
 function Get-ButtonNames($Process) {
     try {
         $Process.Refresh()
         if ($Process.MainWindowHandle -eq [IntPtr]::Zero) { return @() }
-        $root = [System.Windows.Automation.AutomationElement]::FromHandle($Process.MainWindowHandle)
-        $condition = New-Object System.Windows.Automation.PropertyCondition(
-            [System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
-        return @($root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition) | ForEach-Object { $_.Current.Name })
-    } catch { return @() }
+        return @([GamaSmokeWindows]::ChildTexts($Process.MainWindowHandle, "BUTTON"))
+    } catch {
+        Write-Host "tombol tidak terbaca: $($_.Exception.Message)" -ForegroundColor Yellow
+        return @()
+    }
 }
 
 function Close-Gracefully($Process, [string]$What) {
@@ -169,6 +196,11 @@ try {
     if ($beside.Count -ne 0) { Fail "ada folder data WebView2 di samping exe: $($beside.Name -join ', ')" } else { Ok "tidak ada folder data di samping exe" }
     Start-Sleep -Seconds 8
     Save-Screen "2-jendela-terbuka.png"
+    Write-Host "judul sesudah halaman dimuat: '$(Get-Title $window)'"
+    $binFiles = @(Get-ChildItem (Split-Path $exePath) -Recurse -File | ForEach-Object { $_.FullName.Substring((Split-Path $exePath).Length + 1) } | Sort-Object)
+    Write-Host "isi folder exe ($($binFiles.Count)): $($binFiles -join ', ')"
+    $loaded = @(try { $window.Refresh(); $window.Modules | Where-Object { $_.ModuleName -like "WebView2Loader*" } | ForEach-Object { $_.FileName } } catch { })
+    Write-Host "proses jendela $(if ([Environment]::Is64BitOperatingSystem -and -not $window.HasExited) { '(Windows 64-bit)' }); pemuat WebView2 yang dimuat: $($loaded -join ', ')"
 
     # ---- 3) Dinyalakan kedua kali: tetap satu jendela ---------------------------------------------
     $second = Start-Window

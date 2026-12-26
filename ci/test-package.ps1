@@ -117,6 +117,8 @@ function New-TestPackage([string]$PackVersion, [string]$OutputDir, [bool]$Stamp)
     if ($meta.version -cne $PackVersion) { throw "Versi di dalam paket '$($meta.version)' bukan '$PackVersion'" }
     if ($meta.mainExe -cne $mainExe) { throw "Program utama paket '$($meta.mainExe)' bukan agen ($mainExe)" }
     if ($meta.runtimeDependencies -cne "net48") { throw "Prasyarat paket '$($meta.runtimeDependencies)' bukan 'net48' saja" }
+    $published = @(Get-ChildItem (Join-Path $root "publish") -Recurse -File | ForEach-Object { $_.FullName.Substring((Join-Path $root "publish").Length + 1).Replace('\', '/') } | Sort-Object)
+    Write-Host "Isi publish\ ($($published.Count)): $($published -join ', ')"
     foreach ($needed in @($mainExe) + $MustContain) {
         $relative = $needed.Replace('\', '/')
         if (-not (Test-Path (Join-Path $root ("publish\" + $relative.Replace('/', '\'))))) { throw "publish\ tidak memuat $relative" }
