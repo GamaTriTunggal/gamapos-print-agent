@@ -27,5 +27,6 @@
     <Compile Include="../../src/SpikeTransport/SaleV2MetadataLayout.vb" Link="SaleV2MetadataLayout.vb" />
     <Compile Include="../../src/SpikeTransport/StatusModel.vb" Link="StatusModel.vb" />
     <Compile Include="../../src/SpikeTransport/UpdateGate.vb" Link="UpdateGate.vb" />
+    <Compile Include="../../src/SpikeTransport/InstallFolderProcesses.vb" Link="InstallFolderProcesses.vb" />
   </ItemGroup>
 </Project>

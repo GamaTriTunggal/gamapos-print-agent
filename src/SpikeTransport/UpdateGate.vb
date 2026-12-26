@@ -108,6 +108,25 @@ Friend Module UpdateGate
         Return candidate.StartsWith(parent, StringComparison.OrdinalIgnoreCase)
     End Function
 
+    ' Folder pemasangan dalam BENTUK JALUR yang sama dengan daftar proses. Folder pemasangan
+    ' (dari Velopack) dan jalur agen "seperti dinyalakan" berasal dari sumber yang sama; jalur di
+    ' daftar proses berasal dari Windows dan bisa berbentuk lain untuk berkas yang sama (folder
+    ' profil lewat tautan folder, huruf drive pengganti, nama pendek). Bila berbeda, folder
+    ' pemasangan diturunkan dari jalur agen di daftar proses dengan memotong bagian ekor yang sama
+    ' ("\current\agen.exe"). Tanpa ini agen tidak mengenali dirinya di daftar, daftar dianggap
+    ' tidak terpercaya, dan pembaruan tidak pernah terpasang di komputer itu.
+    Friend Function AlignInstallFolder(installFolder As String, ownPathAsLaunched As String, ownPathInList As String) As String
+        If IsPathInsideFolder(ownPathInList, installFolder) Then Return installFolder
+        If Not IsPathInsideFolder(ownPathAsLaunched, installFolder) OrElse String.IsNullOrWhiteSpace(ownPathInList) Then Return installFolder
+        Dim parent As String = installFolder.Trim().Replace("/"c, "\"c).TrimEnd("\"c)
+        Dim tail As String = ownPathAsLaunched.Trim().Replace("/"c, "\"c).Substring(parent.Length)
+        Dim listed As String = ownPathInList.Trim().Replace("/"c, "\"c)
+        If listed.Length > tail.Length AndAlso listed.EndsWith(tail, StringComparison.OrdinalIgnoreCase) Then
+            Return listed.Substring(0, listed.Length - tail.Length)
+        End If
+        Return installFolder
+    End Function
+
     ' Dari daftar proses yang hidup: mana yang berasal dari folder pemasangan SELAIN agen
     ' ini sendiri (dikenali dari nomor prosesnya, bukan dari namanya — agen kedua yang
     ' sedang menyala terhitung "lain").

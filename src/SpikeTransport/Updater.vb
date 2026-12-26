@@ -213,10 +213,23 @@ Module Updater
             Dim root As String = VelopackLocator.Current.RootAppDir
             If String.IsNullOrEmpty(root) Then Return New InstallFolderScan()
             Dim ownId As Integer
+            Dim ownLaunched As String = ""
             Using own As Process = Process.GetCurrentProcess()
                 ownId = own.Id
+                Try
+                    ' Cara yang sama dengan Velopack menentukan folder pemasangan (DefaultProcessImpl).
+                    ownLaunched = Path.GetFullPath(own.MainModule.FileName)
+                Catch
+                End Try
             End Using
-            Return ScanInstallFolder(InstallFolderProcesses.Snapshot(), InstallFolderProcesses.NormalizePath(root), ownId)
+            Dim processes As List(Of RunningProcess) = InstallFolderProcesses.Snapshot()
+            Dim ownListed As String = ""
+            For Each p As RunningProcess In processes
+                If p.ProcessId = ownId Then ownListed = p.ExePath
+            Next
+            Dim scanRoot As String = AlignInstallFolder(InstallFolderProcesses.NormalizePath(root),
+                                                        InstallFolderProcesses.NormalizePath(ownLaunched), ownListed)
+            Return ScanInstallFolder(processes, scanRoot, ownId)
         Catch ex As Exception
             Console.WriteLine("Update: daftar proses tidak terbaca: " & ex.Message)
             Return New InstallFolderScan()

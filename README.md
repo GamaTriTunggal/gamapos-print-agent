@@ -92,7 +92,7 @@ fixtures/                → 17 sample JSON per jobType (uji Lapis 1 + smoke CI)
 reference/               → PDF "kebenaran" hasil cetak app VB.NET lama (pembanding visual)
 lib/                     → Microsoft.VisualBasic.PowerPacks.dll (di-vendor; bukan NuGet)
 ci/smoke.ps1             → smoke di runner Windows (lihat §CI)
-ci/SchemaGateTests/      → uji fungsi murni tanpa printer (schema, layout v2, jendela Status, syarat pasang pembaruan)
+ci/SchemaGateTests/      → uji fungsi murni tanpa printer (schema, layout v2, jendela Status, syarat pasang pembaruan) + daftar proses sungguhan di Windows
 ci/install-vpk.ps1       → pasang CLI `vpk` pada versi paket NuGet Velopack di vbproj (satu tempat versi)
 ci/test-package.ps1      → paket UJI tanpa rilis: dua versi berurutan lewat pack.ps1 (lihat §CI)
 docs/                    → RELEASE.md (ceklis), release-journal.md
@@ -201,7 +201,7 @@ mengunduh dan memasang dipisah:
   | Tidak sedang memeriksa/mengunduh | bendera di `Updater` (unduhan juga menulis ulang `Update.exe`) |
   | Pasang Otomatis driver tidak berjalan | `PrinterSetup.IsRunning()` |
   | Agen menganggur 10 menit (tanpa cetak / Pasang Otomatis) | hanya pemeriksaan berkala; saat baru menyala tidak menunggu |
-  | Tidak ada program LAIN yang hidup dari folder pemasangan | daftar proses Windows (`InstallFolderProcesses.vb`): jalur exe tiap proses dibandingkan dengan folder pemasangan; agen sendiri dikecualikan lewat nomor prosesnya. Daftar tidak terbaca = tidak memasang. Saat baru menyala diperiksa ulang paling lama 3 detik: peluncur Velopack (ikon → `Update.exe start`) masih hidup sesaat |
+  | Tidak ada program LAIN yang hidup dari folder pemasangan | daftar proses Windows (`InstallFolderProcesses.vb`): jalur exe tiap proses dibandingkan dengan folder pemasangan; agen sendiri dikecualikan lewat nomor prosesnya; folder pemasangan diseragamkan dulu ke bentuk jalur daftar proses (`UpdateGate.AlignInstallFolder`) supaya agen selalu mengenali dirinya. Daftar tidak terbaca = tidak memasang. Saat baru menyala diperiksa ulang paling lama 3 detik: peluncur Velopack (ikon → `Update.exe start`) masih hidup sesaat |
   | Saat baru menyala: bukan dinyalakan ulang oleh Velopack | kait `OnRestarted`. Velopack menyalakan ulang agen juga bila pemasangan gagal; tanpa syarat ini agen berputar. Percobaan berikutnya lewat pemeriksaan berkala |
 
 - Pasang otomatis bawaan Velopack saat program dinyalakan **dimatikan** (`SetAutoApplyOnStartup(False)` di `Program.Main`).

@@ -1,23 +1,94 @@
 ' DA-04 / DA-08 (gamapos-go-2 papan board-desktop-app): pembaruan agen hanya
 ' terpasang saat aman, dan alamat pembaruan uji hanya boleh ke komputer itu
 ' sendiri. Yang diuji di sini fungsi murni UpdateGate.vb (tanpa Velopack, tanpa
-' daftar proses Windows). Bukti di mesin uji Windows = butir papan tersendiri.
+' daftar proses Windows), ditambah satu uji daftar proses SUNGGUHAN di Windows
+' (InstallFolderProcesses.vb). Bukti pembaruan di mesin uji Windows = butir papan
+' tersendiri.
 Option Strict On
 Option Explicit On
 
 Imports System
 Imports System.Collections.Generic
+Imports System.Diagnostics
 Imports System.Linq
+Imports System.Runtime.InteropServices
 
 Module UpdateGateTests
+    ' Argumen mode bantu di Program.Main: proses kedua yang hanya diam.
+    Friend Const HoldArgument As String = "--hold-for-update-gate-test"
+
     Friend Sub Run()
         CheckEveryCombination()
         CheckReasons()
         CheckPathInsideFolder()
         CheckInstallFolderScan()
+        CheckAlignInstallFolder()
         CheckUpdateUrl()
         Console.WriteLine("Update gate (DA-04/DA-08): apply decision over every fact combination, reasons, install-folder scan and loopback-only update URL passed (not a Windows update run).")
+        CheckLiveProcessScan()
     End Sub
+
+    ' Bagian I/O syarat pasang terhadap proses sungguhan: proses uji ini dikenali sebagai
+    ' "agen sendiri" di foldernya, dan salinan kedua yang dinyalakan dari folder yang sama
+    ' terlihat sebagai program lain lalu hilang sesudah dimatikan. Hanya Windows (kernel32).
+    Private Sub CheckLiveProcessScan()
+        If Not RuntimeInformation.IsOSPlatform(OSPlatform.Windows) Then
+            Console.WriteLine("Install-folder process scan: SKIPPED - Windows only (kernel32); it runs on the windows-latest CI job.")
+            Return
+        End If
+        Dim ownId As Integer = Environment.ProcessId
+        Dim ownPath As String = InstallFolderProcesses.NormalizePath(Environment.ProcessPath)
+        Dim folder As String = IO.Path.GetDirectoryName(ownPath)
+
+        Dim snapshot As List(Of RunningProcess) = InstallFolderProcesses.Snapshot()
+        Dim own As RunningProcess = snapshot.FirstOrDefault(Function(p) p.ProcessId = ownId)
+        If own Is Nothing OrElse Not String.Equals(own.ExePath, ownPath, StringComparison.OrdinalIgnoreCase) Then
+            Throw New InvalidOperationException("Jalur proses uji sendiri tidak terbaca: " & If(own Is Nothing, "(tidak ada)", own.ExePath) & " != " & ownPath)
+        End If
+        If snapshot.Count < 5 Then Throw New InvalidOperationException("Daftar proses terlalu pendek: " & snapshot.Count)
+        If Not ScanInstallFolder(snapshot, folder, ownId).Ok Then
+            Throw New InvalidOperationException("Proses uji sendiri tidak dikenali di foldernya: " & folder)
+        End If
+
+        ' Dijalankan lewat apphost (bawaan `dotnet run`) atau lewat dotnet.exe + dll.
+        Dim startInfo As New ProcessStartInfo(Environment.ProcessPath) With {.UseShellExecute = False, .CreateNoWindow = True}
+        If IO.Path.GetFileNameWithoutExtension(ownPath).Equals("dotnet", StringComparison.OrdinalIgnoreCase) Then
+            startInfo.ArgumentList.Add(Reflection.Assembly.GetEntryAssembly().Location)
+        End If
+        startInfo.ArgumentList.Add(HoldArgument)
+        Dim childId As Integer
+        Using child As Process = Process.Start(startInfo)
+            childId = child.Id
+            Try
+                If Not WaitUntil(Function() OthersInFolder(folder, ownId).Contains(childId)) Then
+                    Throw New InvalidOperationException("Program kedua dari folder yang sama tidak terlihat sebagai program lain.")
+                End If
+            Finally
+                Try
+                    child.Kill()
+                    child.WaitForExit(10000)
+                Catch
+                End Try
+            End Try
+        End Using
+        If Not WaitUntil(Function() Not OthersInFolder(folder, ownId).Contains(childId)) Then
+            Throw New InvalidOperationException("Program kedua masih terhitung sesudah dimatikan.")
+        End If
+        Console.WriteLine("Install-folder process scan (DA-04): own process recognised, second process from the same folder seen and gone after exit (" & snapshot.Count & " processes read).")
+    End Sub
+
+    Private Function OthersInFolder(folder As String, ownId As Integer) As List(Of Integer)
+        Return ScanInstallFolder(InstallFolderProcesses.Snapshot(), folder, ownId).Others.Select(Function(p) p.ProcessId).ToList()
+    End Function
+
+    Private Function WaitUntil(condition As Func(Of Boolean)) As Boolean
+        Dim watch As Stopwatch = Stopwatch.StartNew()
+        Do
+            If condition() Then Return True
+            Threading.Thread.Sleep(200)
+        Loop While watch.Elapsed < TimeSpan.FromSeconds(15)
+        Return condition()
+    End Function
 
     ' Seluruh kombinasi fakta dibandingkan dengan aturan papan yang ditulis ulang
     ' secara terpisah: memasang HANYA bila agen pertama, ada paket terunduh, tidak
@@ -245,6 +316,44 @@ Module UpdateGateTests
         facts.ProcessScanOk = lost.Ok
         facts.OtherProcessCount = lost.Others.Count
         ExpectDecision("agen sendiri tidak terlihat", facts, UpdateApplyDecision.ProcessScanFailed)
+    End Sub
+
+    ' Folder pemasangan diseragamkan ke bentuk jalur daftar proses, supaya agen selalu
+    ' mengenali dirinya (kalau tidak: daftar dianggap tidak terpercaya dan tidak pernah memasang).
+    Private Sub CheckAlignInstallFolder()
+        Dim root As String = "C:\Users\Kasir\AppData\Local\GamaPrintAgent"
+        Dim launched As String = root & "\current\GamaPrintAgent.SpikeTransport.exe"
+        For Each scenario In {
+            (Name:="bentuk sama", Listed:=launched, Expected:=root),
+            (Name:="beda huruf besar", Listed:=launched.ToUpperInvariant(), Expected:=root),
+            (Name:="profil lewat tautan folder", Listed:="D:\Profil\Kasir\AppData\Local\GamaPrintAgent\current\GamaPrintAgent.SpikeTransport.exe",
+             Expected:="D:\Profil\Kasir\AppData\Local\GamaPrintAgent"),
+            (Name:="nama pendek", Listed:="C:\Users\KASIRT~1\AppData\Local\GamaPrintAgent\current\GamaPrintAgent.SpikeTransport.exe",
+             Expected:="C:\Users\KASIRT~1\AppData\Local\GamaPrintAgent"),
+            (Name:="ekor berbeda", Listed:="D:\Lain\agen.exe", Expected:=root),
+            (Name:="hanya ekor", Listed:="\current\GamaPrintAgent.SpikeTransport.exe", Expected:=root),
+            (Name:="tidak terbaca", Listed:="", Expected:=root),
+            (Name:="tidak ada", Listed:=CType(Nothing, String), Expected:=root)}
+            Dim aligned As String = AlignInstallFolder(root, launched, scenario.Listed)
+            If aligned <> scenario.Expected Then
+                Throw New InvalidOperationException("Folder pemasangan (" & scenario.Name & "): " & aligned & " != " & scenario.Expected)
+            End If
+            ' Sesudah diseragamkan, agen mengenali dirinya dan program kedua tetap terhitung.
+            If Not String.IsNullOrEmpty(scenario.Listed) AndAlso scenario.Expected <> root Then
+                Dim second As New RunningProcess With {.ProcessId = 2, .ExePath = scenario.Expected & "\current\GamaPOS.exe"}
+                Dim scan As InstallFolderScan = ScanInstallFolder(
+                    {New RunningProcess With {.ProcessId = 1, .ExePath = scenario.Listed}, second}, aligned, 1)
+                If Not scan.Ok OrElse scan.Others.Count <> 1 Then
+                    Throw New InvalidOperationException("Sesudah diseragamkan agen tidak mengenali dirinya: " & scenario.Name)
+                End If
+            End If
+        Next
+        ' Jalur agen "seperti dinyalakan" di luar folder pemasangan: tidak ada yang bisa diturunkan.
+        If AlignInstallFolder(root, "E:\Lain\current\GamaPrintAgent.SpikeTransport.exe",
+                              "D:\Profil\GamaPrintAgent\current\GamaPrintAgent.SpikeTransport.exe") <> root OrElse
+           AlignInstallFolder(root, Nothing, launched) <> root Then
+            Throw New InvalidOperationException("Folder pemasangan diturunkan dari jalur yang tidak berhubungan.")
+        End If
     End Sub
 
     Private Sub CheckUpdateUrl()
