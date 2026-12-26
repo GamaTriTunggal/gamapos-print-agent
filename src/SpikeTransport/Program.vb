@@ -41,6 +41,16 @@ Module Program
         Interlocked.Exchange(_lastActivityTimestamp, System.Diagnostics.Stopwatch.GetTimestamp())
     End Sub
 
+    ' Mengeluarkan `duration` (waktu komputer tidur) dari lama menganggur: catatan aktivitas terakhir
+    ' dimajukan sebesar itu, paling jauh sampai sekarang (UpdateGate.ShiftActivityTimestamp). Bila
+    ' thread cetak mencatat aktivitas di sela hitungan ini, catatan cetak itu yang menang.
+    Friend Sub ExcludeFromIdle(duration As TimeSpan)
+        Dim current As Long = Interlocked.Read(_lastActivityTimestamp)
+        Dim shifted As Long = UpdateGate.ShiftActivityTimestamp(current, System.Diagnostics.Stopwatch.GetTimestamp(),
+                                                                duration, System.Diagnostics.Stopwatch.Frequency)
+        Interlocked.CompareExchange(_lastActivityTimestamp, shifted, current)
+    End Sub
+
     ' Sudah berapa lama tanpa cetak / Pasang otomatis. Salah satu fakta syarat pasang (UpdateGate, DA-04).
     Friend Function IdleTime() As TimeSpan
         Return UpdateGate.ElapsedBetween(Interlocked.Read(_lastActivityTimestamp),
@@ -127,6 +137,10 @@ Module Program
         ' dipasang SEKARANG bila syaratnya terpenuhi (tanpa menunggu 10 menit). Bila memasang, proses
         ' berakhir di dalam panggilan ini dan Velopack menyalakan versi baru.
         Updater.MarkPrimaryInstance()
+        ' Satu-satunya argumen baris perintah yang dibaca agen: versi yang dititipkan proses sebelumnya
+        ' saat menyerahkan pemasangan ke Velopack ("--update-attempted=<versi>"). Dibaca sesudah kunci
+        ' agen tunggal, jadi agen kedua dan agen yang dinyalakan tanpa argumen berperilaku seperti dulu.
+        Updater.NoteCommandLine(Environment.GetCommandLineArgs())
         Updater.TryApplyWhenSafe(UpdateApplyTrigger.Startup)
 
         AutoStart.Enable()        ' daftar auto-start (HKCU Run) — agent jalan otomatis tiap login user

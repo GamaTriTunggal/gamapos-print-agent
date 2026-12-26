@@ -26,12 +26,16 @@ Module UpdateGateTests
         CheckEveryCombination()
         CheckReasons()
         CheckFailedApplyHold()
+        CheckAttemptedVersion()
         CheckIdleClock()
+        CheckResumeIdle()
+        CheckStartupRecheck()
+        CheckErrorText()
         CheckPathInsideFolder()
         CheckInstallFolderScan()
         CheckAlignInstallFolder()
         CheckUpdateUrl()
-        Console.WriteLine("Update gate (DA-04/DA-08) on " & RuntimeInformation.FrameworkDescription & ": apply decision over every fact combination, reasons, failed-apply hold, idle clock, install-folder scan and loopback-only update URL passed (not a Windows update run).")
+        Console.WriteLine("Update gate (DA-04/DA-08) on " & RuntimeInformation.FrameworkDescription & ": apply decision over every fact combination, reasons, failed-apply hold, attempted-version argument, idle clock, sleep excluded from idle, startup recheck, path-free error text, install-folder scan and loopback-only update URL passed (not a Windows update run).")
         CheckLiveProcessScan()
     End Sub
 
@@ -331,8 +335,9 @@ Module UpdateGateTests
     ' Pemasangan yang gagal tidak diulang tanpa batas. Jalan ceritanya dari awal sampai akhir,
     ' dengan fungsi yang dipakai Updater.TryApplyWhenSafe.
     Private Sub CheckFailedApplyHold()
-        ' Agen dinyalakan ulang Velopack dan paket 1.6.1 masih menunggu: pemasangan 1.6.1 gagal.
-        Dim failedVersion As String = FailedApplyVersion(UpdateApplyTrigger.Startup, True, "1.6.1")
+        ' Agen lama (tanpa versi titipan): dinyalakan ulang Velopack dan paket 1.6.1 masih menunggu
+        ' = pemasangan 1.6.1 gagal.
+        Dim failedVersion As String = FailedApplyVersion(UpdateApplyTrigger.Startup, True, "", "1.6.0", "1.6.1")
         If failedVersion <> "1.6.1" Then Throw New InvalidOperationException("Pemasangan gagal tidak dikenali: " & failedVersion)
 
         Dim f As UpdateApplyFacts = Safe(UpdateApplyTrigger.Startup)
@@ -354,7 +359,7 @@ Module UpdateGateTests
         f.LastApplyFailed = IsHeldVersion(failedVersion, "1.6.2")
         ExpectDecision("gagal: versi berikutnya tetap dipasang", f, UpdateApplyDecision.Apply)
         ' Agen dinyalakan lagi tanpa tanda Velopack (masuk Windows berikutnya): dicoba lagi saat menyala.
-        Dim nextStart As String = FailedApplyVersion(UpdateApplyTrigger.Startup, False, "1.6.1")
+        Dim nextStart As String = FailedApplyVersion(UpdateApplyTrigger.Startup, False, "", "1.6.0", "1.6.1")
         f = Safe(UpdateApplyTrigger.Startup)
         f.LastApplyFailed = IsHeldVersion(nextStart, "1.6.1")
         If nextStart <> "" Then Throw New InvalidOperationException("Agen yang dinyalakan biasa dianggap gagal memasang.")
@@ -363,17 +368,115 @@ Module UpdateGateTests
         ' Bukan kegagalan: pemasangan berhasil (tidak ada paket menunggu), dan pemeriksaan berkala
         ' tidak pernah menetapkan kegagalan (paket yang terunduh SESUDAH pembaruan berhasil).
         For Each notFailed In {
-            FailedApplyVersion(UpdateApplyTrigger.Startup, True, ""),
-            FailedApplyVersion(UpdateApplyTrigger.Startup, True, Nothing),
-            FailedApplyVersion(UpdateApplyTrigger.Startup, True, "   "),
-            FailedApplyVersion(UpdateApplyTrigger.Periodic, True, "1.6.1"),
-            FailedApplyVersion(UpdateApplyTrigger.Periodic, False, "1.6.1")}
+            FailedApplyVersion(UpdateApplyTrigger.Startup, True, "", "1.6.1", ""),
+            FailedApplyVersion(UpdateApplyTrigger.Startup, True, Nothing, Nothing, Nothing),
+            FailedApplyVersion(UpdateApplyTrigger.Startup, True, "", "1.6.1", "   "),
+            FailedApplyVersion(UpdateApplyTrigger.Periodic, True, "", "1.6.0", "1.6.1"),
+            FailedApplyVersion(UpdateApplyTrigger.Periodic, False, "", "1.6.0", "1.6.1")}
             If notFailed <> "" Then Throw New InvalidOperationException("Keadaan bukan kegagalan dianggap gagal: " & notFailed)
         Next
         If Not IsHeldVersion("1.6.1", " 1.6.1 ") OrElse Not IsHeldVersion("1.6.0-TEST.5.2", "1.6.0-test.5.2") OrElse
            IsHeldVersion("", "") OrElse IsHeldVersion(Nothing, Nothing) OrElse IsHeldVersion("", "1.6.1") OrElse
            IsHeldVersion("1.6.1", "") OrElse IsHeldVersion("1.6.1", "1.6.10") OrElse IsHeldVersion("1.6.1", "1.6.1-test.1") Then
             Throw New InvalidOperationException("Perbandingan versi yang ditahan salah.")
+        End If
+
+        ' --- Versi yang dicoba dititipkan lewat baris perintah (agen ini ke atas). ---
+        ' Paket 1.6.1 tidak bisa diekstrak: Velopack MENGHAPUS paketnya lalu menyalakan ulang agen. Tidak
+        ' ada paket menunggu, tetapi versi terpasang (1.6.0) bukan versi yang dicoba (1.6.1) = gagal.
+        Dim attempted As String = ParseAttemptedVersion({"C:\Agen\current\agen.exe", AttemptedVersionArgument("1.6.1")})
+        Dim deleted As String = FailedApplyVersion(UpdateApplyTrigger.Startup, True, attempted, "1.6.0", "")
+        If deleted <> "1.6.1" Then Throw New InvalidOperationException("Gagal dengan paket terhapus tidak dikenali: " & deleted)
+        ' Sama saja bila paketnya masih ada, atau paket LAIN yang menunggu: yang gagal = versi yang dicoba.
+        If FailedApplyVersion(UpdateApplyTrigger.Startup, True, attempted, "1.6.0", "1.6.1") <> "1.6.1" OrElse
+           FailedApplyVersion(UpdateApplyTrigger.Startup, True, attempted, "1.6.0", "1.6.2") <> "1.6.1" Then
+            Throw New InvalidOperationException("Gagal dengan paket masih ada tidak dikenali.")
+        End If
+        ' Versi itu tidak diunduh lagi dan tidak dipasang lagi selama proses hidup; versi lain boleh.
+        If ShouldDownloadOffered("1.6.1", deleted) OrElse ShouldDownloadOffered(" 1.6.1 ", deleted) OrElse
+           Not ShouldDownloadOffered("1.6.2", deleted) OrElse Not ShouldDownloadOffered("1.6.1", "") OrElse
+           Not ShouldDownloadOffered("1.6.1", Nothing) OrElse Not ShouldDownloadOffered("", deleted) Then
+            Throw New InvalidOperationException("Aturan unduh ulang versi yang gagal salah.")
+        End If
+        f = Safe(UpdateApplyTrigger.Periodic)
+        f.RestartedByUpdater = True
+        f.IdleTime = TimeSpan.FromDays(2)
+        f.LastApplyFailed = IsHeldVersion(deleted, "1.6.1")
+        ExpectDecision("gagal (paket terhapus): paket yang muncul lagi tidak dipasang", f, UpdateApplyDecision.LastApplyFailed)
+        ' Berhasil: versi terpasang = versi yang dicoba. Paket lebih baru yang kebetulan sudah ada tidak
+        ' dianggap gagal (aturan lama akan salah menandainya).
+        For Each succeeded In {
+            FailedApplyVersion(UpdateApplyTrigger.Startup, True, attempted, "1.6.1", ""),
+            FailedApplyVersion(UpdateApplyTrigger.Startup, True, attempted, " 1.6.1 ", ""),
+            FailedApplyVersion(UpdateApplyTrigger.Startup, True, attempted, "1.6.1+build.7", ""),
+            FailedApplyVersion(UpdateApplyTrigger.Startup, True, attempted, "1.6.1", "1.6.2"),
+            FailedApplyVersion(UpdateApplyTrigger.Startup, True, "1.6.0-TEST.54.2", "1.6.0-test.54.2", "")}
+            If succeeded <> "" Then Throw New InvalidOperationException("Pemasangan berhasil dianggap gagal: " & succeeded)
+        Next
+        ' Versi pra-rilis paket uji dibedakan dari rilisnya.
+        If FailedApplyVersion(UpdateApplyTrigger.Startup, True, "1.6.0-test.54.2", "1.6.0-test.54.1", "") <> "1.6.0-test.54.2" OrElse
+           FailedApplyVersion(UpdateApplyTrigger.Startup, True, "1.6.0", "1.6.0-test.54.1", "") <> "1.6.0" Then
+            Throw New InvalidOperationException("Versi pra-rilis yang gagal tidak dikenali.")
+        End If
+        ' Tanpa tanda Velopack argumen tidak dipercaya; pemeriksaan berkala tidak pernah menetapkan gagal.
+        For Each ignored In {
+            FailedApplyVersion(UpdateApplyTrigger.Startup, False, attempted, "1.6.0", ""),
+            FailedApplyVersion(UpdateApplyTrigger.Startup, False, attempted, "1.6.0", "1.6.1"),
+            FailedApplyVersion(UpdateApplyTrigger.Periodic, True, attempted, "1.6.0", ""),
+            FailedApplyVersion(UpdateApplyTrigger.Periodic, False, attempted, "1.6.0", "1.6.1")}
+            If ignored <> "" Then Throw New InvalidOperationException("Versi titipan dipercaya di luar penyalaan ulang Velopack: " & ignored)
+        Next
+        ' Versi terpasang tidak terbaca: jatuh ke aturan lama (paket yang masih menunggu).
+        If FailedApplyVersion(UpdateApplyTrigger.Startup, True, attempted, "", "") <> "" OrElse
+           FailedApplyVersion(UpdateApplyTrigger.Startup, True, attempted, Nothing, "1.6.1") <> "1.6.1" Then
+            Throw New InvalidOperationException("Versi terpasang tidak terbaca: aturan cadangan salah.")
+        End If
+    End Sub
+
+    ' Argumen baris perintah "--update-attempted=<versi>": bentuk yang dititipkan ke Velopack dan
+    ' cara membacanya dari Environment.GetCommandLineArgs (unsur 0 = jalur exe).
+    Private Sub CheckAttemptedVersion()
+        If AttemptedVersionArgumentPrefix <> "--update-attempted=" Then Throw New InvalidOperationException("Nama argumen versi yang dicoba berubah.")
+        Dim exe As String = "C:\Users\Kasir\AppData\Local\GamaPrintAgent\current\GamaPrintAgent.SpikeTransport.exe"
+        For Each versionText In {"1.6.1", "1.6.0-test.54.2", "0.0.1-test.54.0", "2.0.0-rc.1+build.5", "10.20.30"}
+            Dim argument As String = AttemptedVersionArgument(versionText)
+            If argument <> "--update-attempted=" & versionText OrElse argument.Contains(" ") OrElse argument.Contains("""") Then
+                Throw New InvalidOperationException("Argumen versi yang dicoba salah bentuk: " & argument)
+            End If
+            If ParseAttemptedVersion({exe, argument}) <> versionText OrElse
+               ParseAttemptedVersion({exe, "--lain", argument, "x"}) <> versionText OrElse
+               ParseAttemptedVersion({exe, argument.ToUpperInvariant()}) <> versionText.ToUpperInvariant() Then
+                Throw New InvalidOperationException("Versi yang dicoba tidak terbaca kembali: " & versionText)
+            End If
+        Next
+        If AttemptedVersionArgument("  1.6.1 ") <> "--update-attempted=1.6.1" Then Throw New InvalidOperationException("Versi tidak dirapikan.")
+        ' Tanpa argumen (ikon, masuk Windows, agen kedua) dan argumen lain: tidak ada versi titipan.
+        Dim none As String()() = {
+            Nothing, Array.Empty(Of String)(), New String() {exe}, New String() {exe, ""}, New String() {exe, Nothing},
+            New String() {exe, "--veloapp-updated", "1.6.1"}, New String() {exe, "1.6.1"}, New String() {exe, "--update-attempted"},
+            New String() {exe, "--update-attempted="}, New String() {exe, "--update-attempted", "1.6.1"},
+            New String() {exe, "-update-attempted=1.6.1"}, New String() {exe, "x--update-attempted=1.6.1"},
+            New String() {"--update-attempted=1.6.1"}}
+        For Each args In none
+            If ParseAttemptedVersion(args) <> "" Then Throw New InvalidOperationException("Versi titipan terbaca dari baris perintah tanpa argumen itu.")
+        Next
+        ' Nilai yang tidak berbentuk versi ditolak (tidak masuk log, tidak menahan apa pun).
+        For Each bad In {"", "   ", Nothing, "v1.6.1", "latest", "1.6.1 --x", "1.6.1;rm", "1.6.1/..", "..\..\x", "1.6.1" & vbCr & vbLf & "Update: palsu",
+                         "1.6.1" & ChrW(&HE9), New String("1"c, 65)}
+            If CleanVersionText(bad) <> "" OrElse AttemptedVersionArgument(bad) <> "" OrElse
+               ParseAttemptedVersion({exe, "--update-attempted=" & If(bad, "")}) <> "" Then
+                Throw New InvalidOperationException("Teks bukan versi diterima: " & If(bad, "(kosong)"))
+            End If
+        Next
+        If CleanVersionText(New String("1"c, 64)).Length <> 64 Then Throw New InvalidOperationException("Batas panjang versi salah.")
+        ' Argumen pertama yang cocok dipakai.
+        If ParseAttemptedVersion({exe, "--update-attempted=1.6.1", "--update-attempted=1.6.2"}) <> "1.6.1" Then
+            Throw New InvalidOperationException("Urutan argumen versi yang dicoba salah.")
+        End If
+        If Not IsSameVersion("1.6.1", " 1.6.1 ") OrElse Not IsSameVersion("1.6.1+a", "1.6.1+b") OrElse Not IsSameVersion("1.6.0-RC.1", "1.6.0-rc.1") OrElse
+           IsSameVersion("1.6.1", "1.6.10") OrElse IsSameVersion("1.6.1", "1.6.1-test.1") OrElse IsSameVersion("", "") OrElse
+           IsSameVersion(Nothing, "1.6.1") OrElse IsSameVersion("+a", "+b") Then
+            Throw New InvalidOperationException("Perbandingan versi terpasang dengan versi yang dicoba salah.")
         End If
     End Sub
 
@@ -411,6 +514,127 @@ Module UpdateGateTests
         Next
         For Each resumed In {TimeSpan.FromMinutes(3), TimeSpan.FromMinutes(11), TimeSpan.FromHours(9), TimeSpan.MaxValue}
             If Not IsResumeGap(resumed) Then Throw New InvalidOperationException("Bangun dari tidur tidak dikenali: " & resumed.ToString())
+        Next
+    End Sub
+
+    ' Komputer baru bangun: jarak detak (waktu tidur) dikurangkan dari lama menganggur, bukan
+    ' menolkannya. Waktu menyala sebelum tidur tetap terhitung.
+    Private Sub CheckResumeIdle()
+        Dim frequency As Long = 10000000L
+        Dim minute As Long = 60L * frequency
+        Dim start As Long = 5000L
+        ' Menyala 6 menit tanpa cetak, tidur 2 jam; detak pertama sesudah bangun berjarak 2 jam dari
+        ' detak sebelumnya. Lama menganggur sesudahnya = 6 menit, bukan 2 jam 6 menit, bukan nol.
+        Dim wake As Long = start + 6L * minute + 120L * minute
+        Dim shifted As Long = ShiftActivityTimestamp(start, wake, TimeSpan.FromHours(2), frequency)
+        If ElapsedBetween(shifted, wake, frequency) <> TimeSpan.FromMinutes(6) Then
+            Throw New InvalidOperationException("Lama menganggur sesudah bangun salah: " & ElapsedBetween(shifted, wake, frequency).ToString())
+        End If
+        ' Detak pertama sesudah bangun tidak memasang (Tray.OnApplyTick berhenti di IsResumeGap); empat
+        ' menit menyala berikutnya menggenapkan 10 menit, dan baru saat itu syarat menganggur terpenuhi.
+        If Not IsResumeGap(TimeSpan.FromHours(2)) Then Throw New InvalidOperationException("Jarak dua jam bukan tanda bangun.")
+        Dim f As UpdateApplyFacts = Safe(UpdateApplyTrigger.Periodic)
+        f.IdleTime = ElapsedBetween(shifted, wake + 3L * minute, frequency)
+        ExpectDecision("bangun: 6 + 3 menit menyala belum cukup", f, UpdateApplyDecision.NotIdle)
+        f.IdleTime = ElapsedBetween(shifted, wake + 4L * minute, frequency)
+        ExpectDecision("bangun: 6 + 4 menit menyala cukup", f, UpdateApplyDecision.Apply)
+        ' Dua kali tidur berturut-turut: 6 menit + 3 menit menyala terkumpul menjadi 9 menit.
+        Dim secondWake As Long = wake + 3L * minute + 480L * minute
+        Dim shiftedTwice As Long = ShiftActivityTimestamp(shifted, secondWake, TimeSpan.FromHours(8), frequency)
+        If ElapsedBetween(shiftedTwice, secondWake, frequency) <> TimeSpan.FromMinutes(9) Then
+            Throw New InvalidOperationException("Lama menganggur sesudah dua kali tidur salah.")
+        End If
+        ' Cetak terjadi sesudah detak terakhir sebelum tidur: jarak detak lebih panjang dari lama
+        ' menganggur, hasilnya nol (tidak pernah negatif, tidak pernah melewati "sekarang").
+        Dim printed As Long = wake - 30L * minute
+        If ShiftActivityTimestamp(printed, wake, TimeSpan.FromHours(2), frequency) <> wake OrElse
+           ShiftActivityTimestamp(start, wake, TimeSpan.MaxValue, frequency) <> wake OrElse
+           ShiftActivityTimestamp(start, wake, TimeSpan.FromMinutes(126), frequency) <> wake Then
+            Throw New InvalidOperationException("Waktu tidur lebih panjang dari lama menganggur harus menghasilkan nol.")
+        End If
+        ' Tidak ada yang dikeluarkan / masukan tidak wajar: catatan aktivitas tidak berubah.
+        If ShiftActivityTimestamp(start, wake, TimeSpan.Zero, frequency) <> start OrElse
+           ShiftActivityTimestamp(start, wake, TimeSpan.FromMinutes(-5), frequency) <> start OrElse
+           ShiftActivityTimestamp(start, wake, TimeSpan.FromHours(2), 0L) <> start OrElse
+           ShiftActivityTimestamp(wake, start, TimeSpan.FromHours(2), frequency) <> wake OrElse
+           ShiftActivityTimestamp(start, start, TimeSpan.FromHours(2), frequency) <> start Then
+            Throw New InvalidOperationException("Catatan aktivitas berubah pada masukan yang tidak mengeluarkan apa pun.")
+        End If
+        ' Hasilnya selalu di antara catatan lama dan "sekarang".
+        For Each excluded In {TimeSpan.FromTicks(1), TimeSpan.FromSeconds(59), TimeSpan.FromMinutes(3), TimeSpan.FromMinutes(125),
+                              TimeSpan.FromMinutes(126), TimeSpan.FromDays(400)}
+            Dim result As Long = ShiftActivityTimestamp(start, wake, excluded, frequency)
+            If result < start OrElse result > wake Then Throw New InvalidOperationException("Catatan aktivitas keluar batas: " & excluded.ToString())
+        Next
+    End Sub
+
+    ' Masa tunggu saat agen baru menyala: bacaan ulang yang gagal sesudah program lain terlihat
+    ' tidak berbalik menjadi "pasang".
+    Private Sub CheckStartupRecheck()
+        ' Bacaan pertama: program lain terlihat. Bacaan ulang gagal (daftar tidak terbaca, nol program):
+        ' syarat pasang sendiri menjawab Apply saat baru menyala, dan itulah yang ditahan.
+        Dim first As UpdateApplyFacts = Safe(UpdateApplyTrigger.Startup)
+        first.OtherProcessCount = 1
+        ExpectDecision("tunggu: bacaan pertama melihat program lain", first, UpdateApplyDecision.OtherProcessRunning)
+        Dim failedRecheck As UpdateApplyFacts = first.WithScan(False, 0)
+        ExpectDecision("tunggu: bacaan ulang gagal menurut syarat pasang", failedRecheck, UpdateApplyDecision.Apply)
+        If StartupRecheckDecision(DecideUpdateApply(failedRecheck), failedRecheck.ProcessScanOk) <> UpdateApplyDecision.OtherProcessRunning Then
+            Throw New InvalidOperationException("Bacaan ulang yang gagal berbalik menjadi pasang.")
+        End If
+        ' Bacaan ulang yang berhasil dan kosong: boleh memasang (peluncur Velopack sudah berakhir).
+        Dim cleared As UpdateApplyFacts = first.WithScan(True, 0)
+        If StartupRecheckDecision(DecideUpdateApply(cleared), cleared.ProcessScanOk) <> UpdateApplyDecision.Apply Then
+            Throw New InvalidOperationException("Bacaan ulang yang bersih tidak memasang.")
+        End If
+        ' Jawaban lain diteruskan apa adanya, terbaca atau tidak.
+        For Each decision In {
+            UpdateApplyDecision.OtherProcessRunning, UpdateApplyDecision.SetupRunning, UpdateApplyDecision.DownloadInProgress,
+            UpdateApplyDecision.NoPendingUpdate, UpdateApplyDecision.LastApplyFailed, UpdateApplyDecision.WithdrawnBySource,
+            UpdateApplyDecision.RestartedByUpdater, UpdateApplyDecision.NotPrimaryInstance}
+            If StartupRecheckDecision(decision, True) <> decision OrElse StartupRecheckDecision(decision, False) <> decision Then
+                Throw New InvalidOperationException("Jawaban bacaan ulang diubah: " & decision.ToString())
+            End If
+        Next
+    End Sub
+
+    ' Galat di log pembaruan: jenis + kode; teksnya hanya bila tidak memuat jalur berkas.
+    Private Sub CheckErrorText()
+        Dim profile As String = "C:\Users\Budi Santoso\AppData\Local\GamaPrintAgent\packages\GamaPrintAgent-1.6.1-full.nupkg"
+        For Each scenario In {
+            (Kind:="UnauthorizedAccessException", Code:=&H80070005I, Message:="Access to the path '" & profile & "' is denied.",
+             Expected:="UnauthorizedAccessException 0x80070005"),
+            (Kind:="IOException", Code:=&H80070020I, Message:="The process cannot access the file '" & profile & "' because it is being used by another process.",
+             Expected:="IOException 0x80070020"),
+            (Kind:="FileNotFoundException", Code:=&H80070002I, Message:="Could not find file 'C:/Users/Budi/AppData/Local/GamaPrintAgent/Update.exe'.",
+             Expected:="FileNotFoundException 0x80070002"),
+            (Kind:="IOException", Code:=&H80070035I, Message:="The network path was not found: \\server\share",
+             Expected:="IOException 0x80070035"),
+            (Kind:="Win32Exception", Code:=&H80004005I, Message:="file:///D:/Profil/Kasir/x.exe",
+             Expected:="Win32Exception 0x80004005"),
+            (Kind:="HttpRequestException", Code:=&H80131500I, Message:="An error occurred while sending the request.",
+             Expected:="HttpRequestException 0x80131500: An error occurred while sending the request."),
+            (Kind:="WebException", Code:=&H80131509I, Message:="The remote name could not be resolved: 'api.github.com'",
+             Expected:="WebException 0x80131509: The remote name could not be resolved: 'api.github.com'"),
+            (Kind:="Exception", Code:=&H80131500I, Message:="Unable to load releases from https://api.github.com/repos/x/y/releases (403)",
+             Expected:="Exception 0x80131500: Unable to load releases from https://api.github.com/repos/x/y/releases (403)"),
+            (Kind:="InvalidOperationException", Code:=&H80131509I, Message:="baris satu" & vbCr & vbLf & "baris dua" & vbTab & "tiga",
+             Expected:="InvalidOperationException 0x80131509: baris satu  baris dua tiga"),
+            (Kind:="", Code:=0, Message:="", Expected:="Exception 0x00000000"),
+            (Kind:=CType(Nothing, String), Code:=-1, Message:=CType(Nothing, String), Expected:="Exception 0xFFFFFFFF")}
+            Dim text As String = DescribeError(scenario.Kind, scenario.Code, scenario.Message)
+            If text <> scenario.Expected Then Throw New InvalidOperationException("Teks galat: " & text & " != " & scenario.Expected)
+            If text.Contains("\") OrElse text.Contains("Budi") OrElse text.Contains("Users") Then
+                Throw New InvalidOperationException("Teks galat memuat jalur pengguna: " & text)
+            End If
+        Next
+        If DescribeError("X", 0, New String("a"c, 500)).Length <> "X 0x00000000: ".Length + 200 Then
+            Throw New InvalidOperationException("Teks galat panjang tidak dipotong.")
+        End If
+        For Each withPath In {"C:\x", "\\server\x", "di D:/data/x", "a\b", "(C:/x)", "file:///C:/x"}
+            If Not ContainsPath(withPath) Then Throw New InvalidOperationException("Jalur tidak dikenali: " & withPath)
+        Next
+        For Each withoutPath In {"", Nothing, "https://api.github.com/x", "http://localhost:9120/", "pukul 10:30", "a/b", "rasio 3:/", "x:", "C:"}
+            If ContainsPath(withoutPath) Then Throw New InvalidOperationException("Bukan jalur dianggap jalur: " & If(withoutPath, "(kosong)"))
         Next
     End Sub
 

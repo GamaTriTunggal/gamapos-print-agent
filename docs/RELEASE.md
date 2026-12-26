@@ -12,14 +12,35 @@ uji adalah butir DA-02 papan `gamapos-go-2` `board-desktop-app` dan belum dikerj
 bisa berjam-jam:
 
 - Komputer yang BELUM mengunduh: tertahan.
-- Komputer yang SUDAH mengunduh tetapi belum memasang: paketnya dibuang pada pemeriksaan berikutnya ke GitHub (paling
-  lama 6 jam sesudah pemeriksaan sebelumnya). Bila agennya dinyalakan lagi sebelum pemeriksaan itu (komputer dimatikan
-  lalu dinyalakan besok pagi), paket itu TETAP terpasang saat agen menyala.
+- Komputer yang SUDAH mengunduh tetapi belum memasang: paketnya dibuang pada pemeriksaan berikutnya ke GitHub yang
+  BERHASIL. Pemeriksaan berjalan tiap 6 jam; pemeriksaan yang gagal (tanpa jaringan, GitHub menolak) tidak membuang apa
+  pun dan baru diulang 6 jam kemudian, jadi tidak ada batas waktu yang pasti. Bila agennya dinyalakan lagi sebelum
+  pemeriksaan itu (komputer dimatikan lalu dinyalakan besok pagi), paket itu TETAP terpasang saat agen menyala.
+- Yang dibuang hanya berkas paket (`.nupkg`). `Update.exe` di folder pemasangan sudah ditimpa dengan milik rilis itu
+  begitu paketnya terunduh (Velopack `UpdateManager.DownloadUpdatesAsync`) dan TIDAK dikembalikan. Selama versi Velopack
+  sama dengan rilis sebelumnya (1.6.0: tetap 1.2.0) isinya sama. Untuk rilis yang menaikkan Velopack, menarik rilis
+  meninggalkan `Update.exe` baru di komputer yang sudah mengunduh — hitung itu saat memutuskan menaikkan Velopack.
 - Komputer yang sudah memasang: tetap di versi itu. Velopack tidak pernah menawarkan versi lebih rendah.
 
 Obat yang pasti untuk rilis cacat = rilis perbaikan bernomor lebih tinggi. Rilis perbaikan hanya sampai bila pembaruan
 diri versi yang cacat itu bekerja; karena itu butir "bukti mesin uji" di bawah wajib untuk rilis yang menyentuh jalur
 pembaruan.
+
+## Hal yang diketahui pada jalur pembaruan (1.6.0)
+
+- **Pemasangan yang gagal.** Bila `Update.exe` menyalakan ulang agen sesudah gagal memasang, agen mengenalinya dari versi
+  yang dititipkannya (`--update-attempted=<versi>`) dan tidak mengunduh atau memasang versi itu lagi sampai agen
+  dinyalakan berikutnya; lalu satu percobaan lagi per penyalaan. Rilis yang paketnya tidak bisa dipasang di suatu komputer
+  berarti satu percobaan (agen mati beberapa detik, jendela kemajuan Velopack tampil) tiap komputer itu dinyalakan,
+  sampai rilis perbaikan terbit.
+- **Tidak tertutup, sudah begitu sejak 1.5.1:** bila `Update.exe` gagal sebelum sampai ke langkah pasang (folder
+  pemasangan tidak dikenali) atau gagal menyalakan exe agen, agen TIDAK dinyalakan ulang sama sekali — agen mati sampai
+  pengguna masuk Windows lagi atau menyalakannya lewat ikon. Agen tidak bisa menjaga ini dari dalam; tandanya di
+  `velopack_GamaPrintAgent.log`.
+- **Pemasangan yang tidak bisa dimulai** (`Update.exe` tidak ada, tidak bisa dijalankan): agen tetap hidup, mencatatnya
+  sekali, dan mencoba lagi tiap menit tanpa mengganggu kasir.
+- **Tidur.** Waktu komputer tidur tidak dihitung menganggur; waktu menyala sebelum dan sesudah tidur dijumlahkan. Tidur
+  yang lebih pendek dari 3 menit tidak dikenali dan terhitung menganggur.
 
 ## Sebelum `pack.ps1`
 
@@ -65,7 +86,26 @@ pembaruan.
       - program kedua dari folder `current` hidup: tidak terpasang, dan log menyebut nama exe-nya (bukti daftar proses
         terbaca pada agen terpasang);
       - jalur GitHub Releases dengan kode baru: paket uji `test-package-github-path-*` (README §CI) dipasang tanpa
-        variabel, lalu memperbarui diri ke rilis penuh terbaru.
+        variabel, lalu memperbarui diri ke rilis penuh terbaru;
+      - versi titipan sampai: sesudah tiap pemasangan di atas, `velopack_GamaPrintAgent.log` memuat
+        `Exe Args: Some(["--update-attempted=<versi>"])`, dan log agen versi baru TIDAK memuat baris `GAGAL`;
+      - pemasangan yang gagal dikenali walau paketnya terhapus: sumber uji `GAMA_AGENT_UPDATE_URL` menyajikan paket
+        `test-package-next-*`; sesudah baris `terunduh`, agen dimatikan lewat menu Keluar, lalu berkas `.nupkg` di
+        `packages\` dirusak di tengahnya (daftar isi zip tetap utuh, isinya tidak):
+        `$p=(Get-ChildItem "$env:LOCALAPPDATA\GamaPrintAgent\packages\*-full.nupkg")[0].FullName; $b=[IO.File]::ReadAllBytes($p); $m=[int]($b.Length/2); for($i=0;$i -lt 65536;$i++){$b[$m+$i]=0}; [IO.File]::WriteAllBytes($p,$b)`,
+        lalu agen dinyalakan lewat ikon. Yang harus terlihat: `Update: memasang … (Startup)`; di catatan Velopack
+        `Deleting package … to prevent update loop`; agen menyala lagi di versi lama dengan baris
+        `Update: pemasangan <versi> GAGAL (versi terpasang tetap …)`; ±15 detik kemudian `… tidak diunduh lagi sampai agen
+        dinyalakan berikutnya`; folder `packages\` tetap tanpa paket itu, dan selama 30 menit agen dibiarkan menganggur
+        tidak ada baris `memasang` kedua. Sesudah agen dimatikan dan dinyalakan lagi: paket diunduh ulang (berkas dari
+        sumber uji utuh) dan terpasang sesudah agen menganggur 10 menit. Bila Velopack ternyata tidak menghapus paket yang dirusak dengan cara ini, catat
+        apa yang tertulis di catatannya — baris `GAGAL` tetap harus muncul;
+      - tidur tidak menolkan hitungan: agen dinyalakan dengan sumber uji `GAMA_AGENT_UPDATE_URL` (paket terunduh ±15 detik
+        kemudian) dan dibiarkan menyala 6 menit tanpa cetak, lalu komputer ditidurkan (Sleep) ≥ 5 menit dan dibangunkan.
+        Yang harus terlihat: baris `pemeriksaan berkala terlambat N menit (komputer baru bangun) — waktu itu tidak
+        dihitung; lama menganggur kini M menit` dengan M = menit menyala sebelum tidur (bukan 0, bukan N); tidak ada
+        `memasang` pada detak itu; dan `memasang … (Periodic)` muncul ±4 menit sesudah bangun (menit menyala sebelum dan
+        sesudah tidur berjumlah 10), bukan 10 menit sesudah bangun.
 
 ## Pilot (papan printer PR-13)
 

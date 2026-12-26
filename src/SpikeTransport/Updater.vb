@@ -16,8 +16,15 @@
 '   - WaitExitThenApplyUpdates TIDAK menunggu tanpa batas: sesudah 60 detik Update.exe lanjut
 '     memasang walau proses ini masih hidup. Karena itu tidak dipanggil sesudah unduh.
 '   - Update.exe menyalakan ulang agen dengan tanda VELOPACK_RESTART baik sesudah berhasil maupun
-'     sesudah GAGAL memasang (apply.rs). Sesudah berhasil, versi paket = versi terpasang, jadi
-'     UpdatePendingRestart kosong; tanda itu + paket yang masih menunggu = pemasangan gagal.
+'     sesudah GAGAL memasang, dan juga bila paketnya tidak ditemukan (apply.rs, tiga cabang
+'     start_package). Argumen `restartArgs` diteruskan apa adanya di ketiganya (sesudah "--" di baris
+'     perintah Update.exe; pemecah argumen update.rs tidak menyentuh apa pun sesudah "--").
+'   - Pada tiga jenis kegagalan Update.exe MENGHAPUS paketnya sendiri sebelum menyalakan ulang agen
+'     (apply_windows_impl.rs: paket tidak terbuka, manifest tidak terbaca, gagal mengekstrak). Maka
+'     "paket masih menunggu" bukan tanda gagal yang cukup: agen menitipkan versi yang dicoba lewat
+'     `restartArgs` dan membandingkannya dengan versi terpasang saat menyala (UpdateGate.FailedApplyVersion).
+'   - Yang TIDAK tertutup (sudah begitu sejak 1.5.1): bila Update.exe gagal sebelum sampai ke langkah
+'     pasang, atau gagal menyalakan exe agen, agen tidak dinyalakan ulang sama sekali (docs/RELEASE.md).
 '   - CheckForUpdatesAsync mengembalikan Nothing bila versi tertinggi di sumber TIDAK di atas versi
 '     terpasang, tanpa melihat folder `packages`. Paket terunduh yang rilisnya sudah ditarik tetap
 '     dilaporkan UpdatePendingRestart; membuangnya adalah pekerjaan agen (DiscardPendingNotOffered).
@@ -63,12 +70,21 @@ Module Updater
     Private _lastLoggedDecision As String = ""
     Private _lastScanError As String = ""
     Private _lastApplyError As String = ""
+    Private _lastApplyAnnouncement As String = ""
+    Private _lastSkippedDownload As String = ""
     Private _lastScanOk As Boolean = True
 
-    ' Versi yang percobaan pasangnya gagal (dibaca saat agen baru menyala, UpdateGate.FailedApplyVersion).
-    ' Selama proses ini hidup versi itu tidak dicoba lagi; ingatan ini sengaja TIDAK disimpan ke berkas,
-    ' supaya percobaan berikutnya terjadi saat agen dinyalakan lagi.
+    ' Versi yang dititipkan proses sebelumnya lewat baris perintah saat ia menyerahkan pemasangan ke
+    ' Velopack (UpdateGate.ParseAttemptedVersion). "" bila agen dinyalakan dengan cara lain.
+    Private _attemptedVersion As String = ""
+
+    ' Versi yang percobaan pasangnya gagal (ditetapkan saat agen baru menyala, UpdateGate.FailedApplyVersion).
+    ' Selama proses ini hidup versi itu tidak diunduh dan tidak dipasang lagi; ingatan ini sengaja TIDAK
+    ' disimpan ke berkas, supaya percobaan berikutnya terjadi saat agen dinyalakan lagi.
     Private _failedApplyVersion As String = ""
+
+    ' Paling banyak sekian paket dibuang dalam satu pemeriksaan (DiscardPendingNotOffered).
+    Private Const MaxDiscardRounds As Integer = 8
 
     ' Versi terunduh yang pada pemeriksaan terakhir tidak ditawarkan sumber pembaruan dan berkasnya
     ' belum berhasil dibuang (DiscardPendingNotOffered).
@@ -105,6 +121,22 @@ Module Updater
         _restartedByUpdater = True
     End Sub
 
+    ' Dipanggil Program.Main (agen pertama saja) dengan Environment.GetCommandLineArgs. Satu-satunya
+    ' argumen yang dibaca agen: versi yang dititipkan proses sebelumnya saat memasang. Argumen lain,
+    ' dan tidak adanya argumen (ikon, masuk Windows), tidak mengubah apa pun.
+    Friend Sub NoteCommandLine(commandLineArgs As String())
+        Try
+            _attemptedVersion = ParseAttemptedVersion(commandLineArgs)
+        Catch
+            _attemptedVersion = ""
+        End Try
+    End Sub
+
+    ' Galat untuk log: jenis + kode, teksnya hanya bila tidak memuat jalur berkas (UpdateGate.DescribeError).
+    Private Function ErrorText(ex As Exception) As String
+        Return DescribeError(ex.GetType().Name, ex.HResult, ex.Message)
+    End Function
+
     ' Satu UpdateManager untuk seluruh umur proses. Sumbernya ditentukan sekali (DA-08 b):
     ' GAMA_AGENT_UPDATE_URL bila alamatnya komputer ini sendiri, selain itu GitHub Releases.
     Private Function Manager() As UpdateManager
@@ -113,7 +145,7 @@ Module Updater
             _manager = New UpdateManager(ResolveSource())
         Catch ex As Exception
             _managerFailed = True
-            WriteLog("tidak bisa disiapkan: " & ex.Message)
+            WriteLog("tidak bisa disiapkan: " & ErrorText(ex))
         End Try
         Return _manager
     End Function
@@ -158,6 +190,20 @@ Module Updater
             End If
             _withdrawnVersion = ""
 
+            ' Versi yang pemasangannya gagal di proses ini tidak diunduh lagi: Velopack mungkin sudah
+            ' menghapus paketnya, dan unduhan ulang hanya berujung pada percobaan pasang yang sama.
+            Dim offered As String = OfferedVersionText(info)
+            If Not ShouldDownloadOffered(offered, _failedApplyVersion) Then
+                _pendingVersion = PendingVersionText(mgr.UpdatePendingRestart)
+                ' Tidak ada teks jendela Status untuk keadaan ini; yang paling dekat: "dicoba lagi otomatis".
+                _state = UpdateState.CheckFailed
+                If offered <> _lastSkippedDownload Then
+                    _lastSkippedDownload = offered
+                    WriteLog(offered & " ditawarkan sumber pembaruan tetapi pemasangannya gagal di agen ini — tidak diunduh lagi sampai agen dinyalakan berikutnya")
+                End If
+                Return Nothing
+            End If
+
             Dim before As String = _pendingVersion
             ' Bila versi yang ditawarkan berbeda dari paket yang sudah terunduh, Velopack mengunduh yang
             ' ditawarkan dan membuang paket lain dari folder `packages` (CleanPackagesExcept).
@@ -168,7 +214,7 @@ Module Updater
             WriteLog(_pendingVersion & " terunduh — menunggu saat aman untuk dipasang")
             Return "Update " & _pendingVersion & " siap — dipasang saat agent menganggur."
         Catch ex As Exception
-            WriteLog("pemeriksaan gagal: " & ex.Message)
+            WriteLog("pemeriksaan gagal: " & ErrorText(ex))
             _state = UpdateState.CheckFailed
             Return Nothing
         Finally
@@ -186,38 +232,54 @@ Module Updater
     ' menyala (docs/RELEASE.md).
     Private Sub DiscardPendingNotOffered(mgr As UpdateManager)
         Try
-            Dim pending As VelopackAsset = mgr.UpdatePendingRestart
-            If pending Is Nothing Then
-                _withdrawnVersion = ""
-                Return
-            End If
-            Dim versionText As String = PendingVersionText(pending)
-            _withdrawnVersion = versionText
-            Dim removed As Boolean = False
-            Try
-                Dim folder As String = VelopackLocator.Current.PackagesDir
-                Dim name As String = If(pending.FileName, "")
-                ' Hanya berkas .nupkg bernama polos di dalam folder `packages`, cara yang sama dengan
-                ' pembersihan Velopack sendiri saat program dinyalakan (VelopackApp.Run).
-                If Not String.IsNullOrEmpty(folder) AndAlso name <> "" AndAlso name = Path.GetFileName(name) AndAlso
-                   name.EndsWith(".nupkg", StringComparison.OrdinalIgnoreCase) Then
-                    File.Delete(Path.Combine(folder, name))
-                    removed = (mgr.UpdatePendingRestart Is Nothing)
-                End If
-            Catch ex As Exception
-                WriteLog("paket " & versionText & " tidak bisa dibuang: " & ex.Message)
-            End Try
+            ' Diulang selama Velopack masih melihat paket di atas versi terpasang: bila `packages` berisi
+            ' lebih dari satu (pembersihan Velopack pernah gagal), membuang yang tertinggi saja membuat
+            ' yang di bawahnya menjadi "paket menunggu" dan terpasang.
+            Dim discarded As New List(Of String)()
+            For attempt As Integer = 1 To MaxDiscardRounds
+                Dim pending As VelopackAsset = mgr.UpdatePendingRestart
+                If pending Is Nothing Then Exit For
+                Dim versionText As String = PendingVersionText(pending)
+                ' Ditahan dulu; dilepas di bawah hanya bila berkasnya terbukti terbuang.
+                _withdrawnVersion = versionText
+                If Not TryDeletePackage(mgr, pending, versionText) Then Exit For
+                discarded.Add(versionText)
+            Next
+            ' Apa pun yang masih menunggu sesudah ini tidak ditawarkan sumber: ditahan lewat syarat pasang.
             _pendingVersion = PendingVersionText(mgr.UpdatePendingRestart)
-            If removed Then
-                _withdrawnVersion = ""
-                WriteLog(versionText & " tidak lagi ditawarkan sumber pembaruan — paket terunduh dibuang, tidak dipasang")
-            Else
-                WriteLog(versionText & " tidak lagi ditawarkan sumber pembaruan — tidak dipasang selama agen ini hidup")
+            _withdrawnVersion = _pendingVersion
+            If discarded.Count > 0 Then
+                WriteLog(String.Join(", ", discarded) & " tidak lagi ditawarkan sumber pembaruan — paket terunduh dibuang, tidak dipasang")
+            End If
+            If _withdrawnVersion <> "" Then
+                WriteLog(_withdrawnVersion & " tidak lagi ditawarkan sumber pembaruan — tidak dipasang selama agen ini hidup")
             End If
         Catch ex As Exception
-            WriteLog("pemeriksaan paket yang ditarik gagal: " & ex.Message)
+            WriteLog("pemeriksaan paket yang ditarik gagal: " & ErrorText(ex))
         End Try
     End Sub
+
+    ' Membuang satu berkas paket dari folder `packages`. True hanya bila sesudahnya Velopack tidak lagi
+    ' melaporkan berkas itu sebagai paket menunggu.
+    Private Function TryDeletePackage(mgr As UpdateManager, pending As VelopackAsset, versionText As String) As Boolean
+        Dim plainName As String = ""
+        Try
+            Dim folder As String = VelopackLocator.Current.PackagesDir
+            Dim name As String = If(pending.FileName, "")
+            ' Hanya berkas .nupkg bernama polos di dalam folder `packages`, cara yang sama dengan
+            ' pembersihan Velopack sendiri saat program dinyalakan (VelopackApp.Run).
+            If String.IsNullOrEmpty(folder) OrElse name = "" OrElse name <> Path.GetFileName(name) OrElse
+               Not name.EndsWith(".nupkg", StringComparison.OrdinalIgnoreCase) Then Return False
+            plainName = name
+            File.Delete(Path.Combine(folder, name))
+            Dim remaining As VelopackAsset = mgr.UpdatePendingRestart
+            Return remaining Is Nothing OrElse Not String.Equals(If(remaining.FileName, ""), name, StringComparison.OrdinalIgnoreCase)
+        Catch ex As Exception
+            ' Nama berkas tanpa folder; teks galat Windows (berisi jalur profil pengguna) tidak ditulis.
+            WriteLog("paket " & versionText & " tidak bisa dibuang: " & ErrorText(ex) & If(plainName = "", "", " (" & plainName & ")"))
+            Return False
+        End Try
+    End Function
 
     ' SATU-SATUNYA pintu pasang (DA-04). Mengumpulkan fakta, bertanya ke UpdateGate, dan hanya
     ' bila jawabannya Apply menyerahkan ke Velopack — proses ini lalu berakhir di dalam panggilan.
@@ -226,15 +288,18 @@ Module Updater
         Try
             ' Agen kedua tidak menyentuh Velopack sama sekali.
             Dim mgr As UpdateManager = If(_isPrimaryInstance, Manager(), Nothing)
+
+            ' Dinyalakan ulang Velopack dengan versi terpasang yang BUKAN versi yang dicoba = pemasangan
+            ' versi itu gagal, walau paketnya sudah dihapus Velopack. Ditetapkan SEBELUM folder `packages`
+            ' dibaca, supaya bacaan yang gagal tidak menghilangkan tanda ini.
+            Dim installed As String = If(trigger = UpdateApplyTrigger.Startup, InstalledVersionText(mgr), "")
+            NoteFailedApply(FailedApplyVersion(trigger, _restartedByUpdater, _attemptedVersion, installed, ""), installed)
+
             Dim pending As VelopackAsset = If(mgr Is Nothing, Nothing, mgr.UpdatePendingRestart)
             _pendingVersion = PendingVersionText(pending)
 
-            ' Dinyalakan ulang Velopack padahal paketnya masih menunggu = pemasangan versi itu gagal.
-            Dim failed As String = FailedApplyVersion(trigger, _restartedByUpdater, _pendingVersion)
-            If failed <> "" AndAlso failed <> _failedApplyVersion Then
-                _failedApplyVersion = failed
-                WriteLog("pemasangan " & failed & " GAGAL (catatan Velopack: %LOCALAPPDATA%\velopack) — dicoba lagi saat agen dinyalakan berikutnya")
-            End If
+            ' Tanpa versi titipan (dinyalakan ulang oleh agen lama): paket yang masih menunggu = gagal.
+            NoteFailedApply(FailedApplyVersion(trigger, _restartedByUpdater, _attemptedVersion, installed, _pendingVersion), installed)
 
             Dim others As New List(Of RunningProcess)()
             decision = GatherAndDecide(trigger, pending IsNot Nothing, others)
@@ -243,27 +308,68 @@ Module Updater
                 While decision = UpdateApplyDecision.OtherProcessRunning AndAlso waitedMs < StartupLauncherGraceMs
                     Thread.Sleep(StartupLauncherPollMs)
                     waitedMs += StartupLauncherPollMs
-                    decision = GatherAndDecide(trigger, True, others)
+                    ' Bacaan ulang yang gagal sesudah program lain terlihat = masih menunggu, bukan
+                    ' "pasang" (UpdateGate.StartupRecheckDecision); daftar nama untuk log tetap dari
+                    ' bacaan terakhir yang berhasil.
+                    Dim seen As New List(Of RunningProcess)()
+                    decision = StartupRecheckDecision(GatherAndDecide(trigger, True, seen), _lastScanOk)
+                    If _lastScanOk Then others = seen
                 End While
             End If
 
             LogDecision(trigger, decision, others)
             If decision = UpdateApplyDecision.Apply Then
-                If Not _lastScanOk Then
-                    WriteLog("daftar proses tidak terbaca saat agen baru menyala — dipasang tanpa pemeriksaan program lain")
+                ' Ditulis sekali per versi + pemicu: bila pemasangan tidak bisa dimulai (galat di bawah),
+                ' baris ini tidak diulang tiap menit.
+                Dim announcement As String = "memasang " & _pendingVersion & " (" & trigger.ToString() & ") — agent dimulai ulang"
+                If announcement <> _lastApplyAnnouncement Then
+                    _lastApplyAnnouncement = announcement
+                    If Not _lastScanOk Then
+                        WriteLog("daftar proses tidak terbaca saat agen baru menyala — dipasang tanpa pemeriksaan program lain")
+                    End If
+                    WriteLog(announcement)
                 End If
-                WriteLog("memasang " & _pendingVersion & " (" & trigger.ToString() & ") — agent dimulai ulang")
-                mgr.ApplyUpdatesAndRestart(pending)
+                ' Versi yang dicoba dititipkan ke Velopack; agen yang dinyalakannya lagi membacanya
+                ' (NoteCommandLine) dan membandingkannya dengan versi terpasang.
+                Dim restartArgument As String = AttemptedVersionArgument(_pendingVersion)
+                mgr.ApplyUpdatesAndRestart(pending, If(restartArgument = "", Nothing, New String() {restartArgument}))
+            Else
+                _lastApplyAnnouncement = ""
             End If
             _lastApplyError = ""
         Catch ex As Exception
             ' Hanya saat teksnya berubah: galat yang menetap tidak ditulis tiap menit.
-            If ex.Message <> _lastApplyError Then
-                _lastApplyError = ex.Message
-                WriteLog("pemasangan tidak bisa dimulai: " & ex.Message)
+            Dim text As String = ErrorText(ex)
+            If text <> _lastApplyError Then
+                _lastApplyError = text
+                WriteLog("pemasangan tidak bisa dimulai: " & text)
             End If
         End Try
         Return decision
+    End Function
+
+    ' Mencatat versi yang pemasangannya gagal (sekali per versi).
+    Private Sub NoteFailedApply(failed As String, installed As String)
+        If failed = "" OrElse failed = _failedApplyVersion Then Return
+        _failedApplyVersion = failed
+        WriteLog("pemasangan " & failed & " GAGAL" & If(installed = "", "", " (versi terpasang tetap " & installed & ")") &
+                 " (catatan Velopack: %LOCALAPPDATA%\velopack) — tidak diunduh atau dipasang lagi sampai agen dinyalakan berikutnya")
+    End Sub
+
+    ' Versi terpasang menurut Velopack, atau "" (bukan instalasi Velopack / tidak terbaca).
+    Private Function InstalledVersionText(mgr As UpdateManager) As String
+        Try
+            If mgr Is Nothing OrElse mgr.CurrentVersion Is Nothing Then Return ""
+            Return mgr.CurrentVersion.ToString()
+        Catch
+            Return ""
+        End Try
+    End Function
+
+    ' Versi yang ditawarkan sumber pembaruan pada pemeriksaan ini, atau "".
+    Private Function OfferedVersionText(info As UpdateInfo) As String
+        If info Is Nothing OrElse info.TargetFullRelease Is Nothing OrElse info.TargetFullRelease.Version Is Nothing Then Return ""
+        Return info.TargetFullRelease.Version.ToString()
     End Function
 
     ' Fakta saat ini → keputusan. Daftar proses Windows hanya dibaca bila semua syarat lain sudah
@@ -310,7 +416,8 @@ Module Updater
             End If
             Return scan
         Catch ex As Exception
-            LogScanError("daftar proses tidak terbaca: " & ex.Message)
+            ' Jenis galat saja bila teksnya memuat jalur (UpdateGate.DescribeError).
+            LogScanError("daftar proses tidak terbaca: " & ErrorText(ex))
             Return New InstallFolderScan()
         End Try
     End Function

@@ -28,7 +28,7 @@ Friend Enum UpdateApplyDecision
     NotPrimaryInstance      ' agen kedua tidak pernah memasang
     NoPendingUpdate         ' Velopack tidak melihat paket terunduh yang lebih baru
     RestartedByUpdater      ' baru saja dinyalakan Velopack sesudah (mencoba) memasang: jangan berputar
-    LastApplyFailed         ' percobaan memasang versi ini GAGAL: tidak dicoba lagi sampai agen dinyalakan berikutnya
+    LastApplyFailed         ' percobaan memasang versi ini GAGAL: tidak diunduh/dipasang lagi sampai agen dinyalakan berikutnya
     WithdrawnBySource       ' sumber pembaruan tidak lagi menawarkan versi ini (rilis ditarik) dan paketnya belum terbuang
     DownloadInProgress      ' unduhan/pembaruan Update.exe sedang berjalan
     SetupRunning            ' Pasang otomatis driver sedang berjalan
@@ -98,6 +98,13 @@ Friend Module UpdateGate
     ' (atau program lama tidak berjalan): waktu itu bukan "agen menganggur".
     Friend ReadOnly ResumeGapThreshold As TimeSpan = TimeSpan.FromMinutes(3)
 
+    ' Argumen baris perintah yang dititipkan agen ke Velopack saat memasang (`restartArgs` pada
+    ' ApplyUpdatesAndRestart): versi yang sedang dicoba. Update.exe 1.2.0 meneruskannya apa adanya ke
+    ' exe agen yang dinyalakannya lagi, baik sesudah berhasil, sesudah gagal, maupun bila paketnya
+    ' tidak ditemukan (apply.rs, ketiga cabang `start_package`). Di agen yang dinyalakan itu bentuknya
+    ' satu unsur Environment.GetCommandLineArgs: "--update-attempted=1.6.1".
+    Friend Const AttemptedVersionArgumentPrefix As String = "--update-attempted="
+
     ' Boleh memasang sekarang? Urutan pemeriksaan = urutan alasan yang dicatat.
     Friend Function DecideUpdateApply(facts As UpdateApplyFacts) As UpdateApplyDecision
         If facts Is Nothing Then Return UpdateApplyDecision.NoPendingUpdate
@@ -135,14 +142,85 @@ Friend Module UpdateGate
         Return DecideUpdateApply(facts.WithScan(True, 0)) = UpdateApplyDecision.Apply
     End Function
 
+    ' Teks versi yang aman ditaruh di baris perintah dan di log: diawali angka, hanya huruf ASCII,
+    ' angka, ".", "-", "+", paling panjang 64 huruf. Selain itu "" (dianggap tidak ada).
+    Friend Function CleanVersionText(version As String) As String
+        Dim text As String = If(version, "").Trim()
+        If text.Length = 0 OrElse text.Length > 64 Then Return ""
+        If text(0) < "0"c OrElse text(0) > "9"c Then Return ""
+        For Each c As Char In text
+            Dim allowed As Boolean = (c >= "0"c AndAlso c <= "9"c) OrElse (c >= "a"c AndAlso c <= "z"c) OrElse
+                (c >= "A"c AndAlso c <= "Z"c) OrElse c = "."c OrElse c = "-"c OrElse c = "+"c
+            If Not allowed Then Return ""
+        Next
+        Return text
+    End Function
+
+    ' Argumen yang dititipkan ke Velopack untuk versi yang akan dipasang, atau "" bila teks versinya
+    ' tidak layak (pemasangan tetap berjalan, hanya tanpa titipan).
+    Friend Function AttemptedVersionArgument(version As String) As String
+        Dim text As String = CleanVersionText(version)
+        If text = "" Then Return ""
+        Return AttemptedVersionArgumentPrefix & text
+    End Function
+
+    ' Versi yang dititipkan proses sebelumnya, dibaca dari Environment.GetCommandLineArgs (unsur 0 =
+    ' jalur exe, dilewati). "" bila tidak ada: agen dinyalakan lewat ikon, lewat masuk Windows, atau
+    ' oleh agen lama yang belum menitipkan versi. Argumen lain apa pun diabaikan.
+    Friend Function ParseAttemptedVersion(commandLineArgs As String()) As String
+        If commandLineArgs Is Nothing Then Return ""
+        For index As Integer = 1 To commandLineArgs.Length - 1
+            Dim arg As String = commandLineArgs(index)
+            If arg Is Nothing Then Continue For
+            If Not arg.StartsWith(AttemptedVersionArgumentPrefix, StringComparison.OrdinalIgnoreCase) Then Continue For
+            Return CleanVersionText(arg.Substring(AttemptedVersionArgumentPrefix.Length))
+        Next
+        Return ""
+    End Function
+
+    ' Dua teks versi menunjuk versi yang sama? Huruf besar/kecil dan keterangan build sesudah "+"
+    ' diabaikan (menurut SemVer keterangan build tidak membedakan versi).
+    Friend Function IsSameVersion(first As String, second As String) As Boolean
+        Dim a As String = StripBuildMetadata(first)
+        Dim b As String = StripBuildMetadata(second)
+        If a = "" OrElse b = "" Then Return False
+        Return String.Equals(a, b, StringComparison.OrdinalIgnoreCase)
+    End Function
+
+    Private Function StripBuildMetadata(version As String) As String
+        Dim text As String = If(version, "").Trim()
+        Dim plus As Integer = text.IndexOf("+"c)
+        If plus >= 0 Then text = text.Substring(0, plus)
+        Return text
+    End Function
+
     ' Versi yang percobaan pasangnya GAGAL, atau "" bila tidak ada. Dipanggil dengan fakta saat agen
-    ' baru menyala: dinyalakan ulang oleh Velopack DAN masih ada paket terunduh yang lebih baru =
-    ' pemasangan paket itu gagal (sesudah pemasangan yang berhasil, versi paket = versi terpasang
-    ' sehingga Velopack tidak lagi melihat paket terunduh).
+    ' baru menyala, dan hanya berlaku bila agen dinyalakan ulang oleh Velopack (tanda itu hanya
+    ' dipasang Update.exe, jadi argumen yang tersisa dari cara menyalakan lain tidak dipercaya).
+    '   - Versi yang dicoba diketahui (dititipkan proses sebelumnya) dan versi terpasang terbaca:
+    '     berbeda = pemasangan versi yang dicoba itu gagal, WALAU paketnya sudah tidak ada (Velopack
+    '     menghapus paket yang tidak bisa dibuka/diekstrak); sama = berhasil.
+    '   - Selain itu (agen lama tidak menitipkan versi): masih ada paket terunduh yang lebih baru =
+    '     pemasangan paket itu gagal (sesudah pemasangan yang berhasil, versi paket = versi terpasang
+    '     sehingga Velopack tidak lagi melihat paket terunduh).
     Friend Function FailedApplyVersion(trigger As UpdateApplyTrigger, restartedByUpdater As Boolean,
+                                       attemptedVersion As String, installedVersion As String,
                                        pendingVersion As String) As String
         If trigger <> UpdateApplyTrigger.Startup OrElse Not restartedByUpdater Then Return ""
+        Dim attempted As String = CleanVersionText(attemptedVersion)
+        Dim installed As String = If(installedVersion, "").Trim()
+        If attempted <> "" AndAlso installed <> "" Then
+            If IsSameVersion(attempted, installed) Then Return ""
+            Return attempted
+        End If
         Return If(pendingVersion, "").Trim()
+    End Function
+
+    ' Versi yang ditawarkan sumber boleh diunduh? Tidak, bila itu versi yang pemasangannya gagal di
+    ' proses ini: paketnya mungkin sudah dihapus Velopack, dan mengunduhnya lagi hanya berujung pada
+    ' percobaan pasang yang sama (agen mati sebentar, jendela kemajuan Velopack tampil).
+    Friend Function ShouldDownloadOffered(offeredVersion As String, failedApplyVersion As String) As Boolean
+        Return Not IsHeldVersion(failedApplyVersion, offeredVersion)
     End Function
 
     ' Apakah versi yang sedang menunggu = versi yang ditahan (gagal dipasang / ditarik sumber)?
@@ -163,10 +241,73 @@ Friend Module UpdateGate
     End Function
 
     ' Detak pemeriksaan berkala datang jauh lebih lambat dari jadwalnya → komputer baru bangun dari
-    ' tidur. Detak itu dianggap aktivitas (lama menganggur mulai dari nol) dan tidak memasang, supaya
-    ' pembaruan tidak terpasang pada detik pertama kasir membuka komputer.
+    ' tidur. Detak itu tidak memasang, supaya pembaruan tidak terpasang pada detik pertama kasir
+    ' membuka komputer, dan jarak itu dikeluarkan dari lama menganggur (ShiftActivityTimestamp).
     Friend Function IsResumeGap(sinceLastTick As TimeSpan) As Boolean
         Return sinceLastTick >= ResumeGapThreshold
+    End Function
+
+    ' Bacaan penghitung "aktivitas terakhir" yang baru sesudah waktu `excluded` (jarak detak saat
+    ' komputer tidur) dikeluarkan dari lama menganggur: bacaan itu dimajukan sebesar `excluded`,
+    ' paling jauh sampai `nowTimestamp`. Lama menganggur sesudahnya = lama sebelumnya dikurangi
+    ' `excluded`, tidak pernah negatif — waktu menyala SEBELUM tidur tetap terhitung, waktu tidur
+    ' tidak. Dulu hitungan dinolkan tiap bangun, sehingga komputer yang selalu ditidurkan sebelum
+    ' 10 menit dan tidak pernah dimatikan tidak pernah memasang lewat pemeriksaan berkala.
+    Friend Function ShiftActivityTimestamp(lastActivityTimestamp As Long, nowTimestamp As Long,
+                                           excluded As TimeSpan, frequency As Long) As Long
+        If frequency <= 0 OrElse excluded <= TimeSpan.Zero OrElse nowTimestamp <= lastActivityTimestamp Then Return lastActivityTimestamp
+        ' Dihitung dalam Double: selisih dua bacaan Long bisa melampaui Long pada masukan tidak wajar.
+        Dim idleTicks As Double = CDbl(nowTimestamp) - CDbl(lastActivityTimestamp)
+        Dim excludedTicks As Double = excluded.TotalSeconds * CDbl(frequency)
+        If excludedTicks >= idleTicks OrElse excludedTicks >= 9.0E+18 Then Return nowTimestamp
+        Dim shifted As Long = lastActivityTimestamp + CLng(Math.Floor(excludedTicks))
+        If shifted > nowTimestamp OrElse shifted < lastActivityTimestamp Then Return nowTimestamp
+        Return shifted
+    End Function
+
+    ' Saat agen baru menyala, "ada program lain" diperiksa ulang beberapa kali (peluncur Velopack
+    ' masih hidup sesaat). Fungsi ini dipakai untuk tiap bacaan ULANG, yaitu sesudah satu bacaan
+    ' melihat program lain: bacaan ulang yang GAGAL (daftar tidak terbaca) tidak boleh berbalik
+    ' menjadi "pasang" — program yang terlihat sepersekian detik sebelumnya akan dimatikan
+    ' Velopack. Bacaan ulang yang gagal = masih menunggu.
+    Friend Function StartupRecheckDecision(recheck As UpdateApplyDecision, recheckScanOk As Boolean) As UpdateApplyDecision
+        If recheck = UpdateApplyDecision.Apply AndAlso Not recheckScanOk Then Return UpdateApplyDecision.OtherProcessRunning
+        Return recheck
+    End Function
+
+    ' Galat untuk log pembaruan TANPA jalur berkas: jenis galat + kode Windows-nya, dan teks galat
+    ' hanya bila teks itu tidak memuat jalur. Teks galat berkas dari Windows biasanya berisi jalur
+    ' penuh di bawah profil pengguna (C:\Users\<nama>\...), yang tidak boleh masuk log.
+    Friend Function DescribeError(typeName As String, hresult As Integer, message As String) As String
+        Dim text As String = If(String.IsNullOrWhiteSpace(typeName), "Exception", typeName.Trim()) & " 0x" & hresult.ToString("X8")
+        Dim detail As New System.Text.StringBuilder()
+        For Each c As Char In If(message, "")
+            detail.Append(If(c < " "c, " "c, c))
+        Next
+        Dim line As String = detail.ToString().Trim()
+        If line = "" OrElse ContainsPath(line) Then Return text
+        If line.Length > 200 Then line = line.Substring(0, 200)
+        Return text & ": " & line
+    End Function
+
+    ' Apakah teks memuat sesuatu yang berbentuk jalur berkas Windows? Sengaja lebar: garis miring
+    ' terbalik di mana pun, atau huruf drive + ":/" (bukan "://" milik alamat web).
+    Friend Function ContainsPath(text As String) As Boolean
+        If String.IsNullOrEmpty(text) Then Return False
+        If text.IndexOf("\"c) >= 0 Then Return True
+        For index As Integer = 0 To text.Length - 3
+            Dim c As Char = text(index)
+            Dim isLetter As Boolean = (c >= "a"c AndAlso c <= "z"c) OrElse (c >= "A"c AndAlso c <= "Z"c)
+            If Not isLetter OrElse text(index + 1) <> ":"c OrElse text(index + 2) <> "/"c Then Continue For
+            ' Huruf drive berdiri sendiri (bukan ekor kata seperti "https:/").
+            If index > 0 Then
+                Dim before As Char = text(index - 1)
+                If (before >= "a"c AndAlso before <= "z"c) OrElse (before >= "A"c AndAlso before <= "Z"c) Then Continue For
+            End If
+            If index + 3 < text.Length AndAlso text(index + 3) = "/"c Then Continue For
+            Return True
+        Next
+        Return False
     End Function
 
     ' Apakah jalur exe berada DI DALAM folder (di kedalaman berapa pun)? Huruf besar/kecil
