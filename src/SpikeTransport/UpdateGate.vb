@@ -4,7 +4,8 @@
 ' Mengapa ada: saat memasang, Velopack mematikan SEMUA proses yang exe-nya berada di
 ' folder pemasangan lalu hanya menyalakan lagi program utama. Maka pembaruan hanya boleh
 ' dipasang saat tidak ada yang terganggu. Keputusan itu SATU fungsi, dipakai di dua
-' tempat (agen pertama baru menyala, dan pemeriksaan tiap menit).
+' tempat (agen pertama baru menyala, dan pemeriksaan tiap menit). Sejak DA-11 termasuk di
+' dalamnya: agen yang baru menyalakan jendela GamaPOS tidak memasang pada nyala itu.
 '
 ' Modul ini MURNI: tanpa Velopack, tanpa daftar proses Windows, tanpa jam, tanpa berkas.
 ' Faktanya dikumpulkan Updater.vb / InstallFolderProcesses.vb; di sini hanya keputusan,
@@ -33,6 +34,7 @@ Friend Enum UpdateApplyDecision
     DownloadInProgress      ' unduhan/pembaruan Update.exe sedang berjalan
     SetupRunning            ' Pasang otomatis driver sedang berjalan
     NotIdle                 ' agen belum menganggur selama RequiredIdle
+    WindowOpenedAtStartup   ' baru menyala DAN proses ini sendiri baru menyalakan jendela GamaPOS: tidak memasang pada nyala ini
     ProcessScanFailed       ' pemeriksaan berkala: daftar proses tidak terbaca, tidak tahu = tidak memasang
     OtherProcessRunning     ' ada program LAIN yang hidup dari folder pemasangan
 End Enum
@@ -49,6 +51,9 @@ Friend NotInheritable Class UpdateApplyFacts
     Friend Property DownloadInProgress As Boolean
     Friend Property SetupRunning As Boolean
     Friend Property IdleTime As TimeSpan
+    ' Proses ini sendiri menyalakan jendela GamaPOS saat menyala (ikon diklik selagi agen mati, DA-11).
+    ' Tanpa exe jendela di paket selalu False.
+    Friend Property WindowOpenedAtStartup As Boolean
     Friend Property ProcessScanOk As Boolean
     Friend Property OtherProcessCount As Integer
 
@@ -122,6 +127,15 @@ Friend Module UpdateGate
         If facts.DownloadInProgress Then Return UpdateApplyDecision.DownloadInProgress
         If facts.SetupRunning Then Return UpdateApplyDecision.SetupRunning
         If Not atStartup AndAlso facts.IdleTime < RequiredIdle Then Return UpdateApplyDecision.NotIdle
+        ' DA-11: agen yang baru saja menyalakan jendela GamaPOS tidak memasang pada nyala itu, APA PUN
+        ' isi daftar proses. Jendela itu program dari folder pemasangan dan akan dimatikan Velopack;
+        ' tanpa syarat ini, daftar proses yang tidak terbaca pada nyala itu berarti "pasang" (lihat di
+        ' bawah) dan jendela yang baru dibuka pengguna tertutup. Hanya saat baru menyala: sesudahnya
+        ' pemeriksaan berkala yang memutuskan dari daftar proses (jendela mungkin sudah ditutup).
+        ' Komputer yang daftarnya selalu gagal dibaca tetap memperbarui diri pada nyala tanpa jendela
+        ' (nyala otomatis Windows, "--autostart"). Diperiksa sebelum fakta daftar proses, jadi pada
+        ' nyala seperti ini daftar proses tidak dibaca sama sekali (NeedsProcessScan).
+        If atStartup AndAlso facts.WindowOpenedAtStartup Then Return UpdateApplyDecision.WindowOpenedAtStartup
         ' Fakta daftar proses SELALU diperiksa paling akhir (NeedsProcessScan bergantung pada ini).
         ' Daftar tidak terbaca: pemeriksaan berkala tidak memasang. Saat baru menyala tetap memasang
         ' selama tidak ADA program lain yang terlihat — sama dengan agen 1.5.1 saat menyala — supaya
@@ -263,6 +277,18 @@ Friend Module UpdateGate
         Dim shifted As Long = lastActivityTimestamp + CLng(Math.Floor(excludedTicks))
         If shifted > nowTimestamp OrElse shifted < lastActivityTimestamp Then Return nowTimestamp
         Return shifted
+    End Function
+
+    ' Saat agen baru menyala dan jawabannya "ada program lain": perlukah daftar proses dibaca ULANG
+    ' sesudah jeda (peluncur Velopack masih hidup sesaat)? Ya, selama jawabannya masih "ada program
+    ' lain" dan lama menunggu belum mencapai batasnya. Jawaban lain apa pun — termasuk
+    ' WindowOpenedAtStartup, yang tidak akan berubah dengan menunggu — langsung dipakai, sehingga agen
+    ' yang baru menyalakan jendela tidak menunda siap cetak. Pemeriksaan berkala tidak pernah menunggu.
+    Friend Function ShouldRecheckAtStartup(trigger As UpdateApplyTrigger, decision As UpdateApplyDecision,
+                                           waitedMs As Integer, graceMs As Integer) As Boolean
+        If trigger <> UpdateApplyTrigger.Startup Then Return False
+        If decision <> UpdateApplyDecision.OtherProcessRunning Then Return False
+        Return waitedMs < graceMs
     End Function
 
     ' Saat agen baru menyala, "ada program lain" diperiksa ulang beberapa kali (peluncur Velopack

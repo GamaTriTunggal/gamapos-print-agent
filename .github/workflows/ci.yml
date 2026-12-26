@@ -48,6 +48,13 @@ jobs:
           $off = @(Select-String -Path src/SpikeTransport/Program.vb -Pattern 'SetAutoApplyOnStartup\(False\)' |
                    Where-Object { $_.Line.TrimStart() -notmatch "^'" })
           if ($off.Count -ne 1) { throw "SetAutoApplyOnStartup(False) harus ada tepat sekali di Program.vb" }
+          # DA-11: agen yang baru menyalakan jendela GamaPOS tidak memasang pada nyala itu. Keputusannya fungsi murni
+          # yang teruji (UpdateGate.DecideUpdateApply); yang dijaga di sini SAMBUNGANNYA, yang tidak terjangkau uji itu:
+          # tanda dipasang tepat sekali (sesudah jendela berhasil dinyalakan) dan diteruskan sebagai fakta syarat pasang.
+          $marked = @(Select-String -Path src/SpikeTransport/Program.vb -Pattern 'WindowLauncher\.Launch\(\) Then Updater\.MarkWindowLaunchedAtStartup\(\)' |
+                      Where-Object { $_.Line.TrimStart() -notmatch "^'" })
+          $passed = @(Select-String -Path src/SpikeTransport/Updater.vb -Pattern '^\s*\.WindowOpenedAtStartup = _launchedWindowAtStartup,\s*$')
+          if ($marked.Count -ne 1 -or $passed.Count -ne 1) { throw "tanda 'agen baru menyalakan jendela' harus dipasang tepat sekali di Program.vb dan diteruskan ke syarat pasang di Updater.vb (UpdateApplyFacts.WindowOpenedAtStartup)" }
       # Versi Velopack di vbproj menentukan pustaka di dalam agen DAN alat pembuat paket (ci/install-vpk.ps1):
       # menaikkannya mengganti Setup.exe dan Update.exe di semua toko. Karena itu harus cocok dengan versi yang
       # dicatat disetujui di jurnal rilis; menaikkannya = ubah vbproj dan baris jurnal itu, dengan alasannya.
@@ -165,8 +172,9 @@ jobs:
   # Tahap 2 papan desktop-app: jendela GamaPOS PERCOBAAN dinyalakan sungguhan di desktop runner
   # (ci/window-smoke.ps1). Yang dibuktikan: jendela terbuka dengan WebView2, folder datanya di
   # %LOCALAPPDATA%\GamaPrintAgent\window\, satu proses jendela, pulih sesudah proses WebView2 dimatikan,
-  # pesan "tanpa WebView2", penolakan alamat uji di luar gamapos.id, dan penolakan alamat uji ke host
-  # produksi (pagar papan). Tombol "Pasang WebView2" ditekan lewat kode produk: pemasang resmi Microsoft
+  # pesan "tanpa WebView2", penolakan alamat uji di luar gamapos.id, penolakan alamat uji ke host
+  # produksi (pagar papan), coba-lagi-sendiri saat komponen WebView2 gagal dibuat (kegagalan buatan lewat
+  # setelan uji), dan pengenal taskbar di tiap nyala. Tombol "Pasang WebView2" ditekan lewat kode produk: pemasang resmi Microsoft
   # terunduh, tanda tangannya lolos, dan ia dijalankan dengan "/silent /install" (runner sudah punya
   # WebView2: bukan bukti pemasangan dari keadaan kosong). Halaman yang dibuka hanya halaman masuk
   # staging; tidak ada yang diketik. Tombol kasir, login, cetak, ikon, dan pembaruan dibuktikan di

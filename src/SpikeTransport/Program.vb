@@ -157,14 +157,17 @@ Module Program
 
         AppPaths.SetupLogging()   ' Console.WriteLine → file log (WinExe tak punya jendela console)
 
-        ' DA-11: jendela dinyalakan SEBELUM syarat pasang ditanyakan. Dengan begitu jendela yang baru
-        ' dibuka pengguna terhitung "program lain dari folder pemasangan" dan paket terunduh menunggu
-        ' sampai jendela ditutup (DA-21), bukan terpasang pada klik ikon itu dan menutup jendelanya.
+        ' DA-11: jendela dinyalakan SEBELUM syarat pasang ditanyakan, dan agen yang berhasil
+        ' menyalakannya TIDAK memasang pembaruan pada nyala ini — paket terunduh menunggu, bukan
+        ' terpasang pada klik ikon itu dan menutup jendelanya (DA-21).
         If windowInstalled Then
             Console.WriteLine(DateTime.Now.ToString("HH:mm:ss") & " Window: " & windowDecision.ToString())
-            ' Jendela yang baru dinyalakan proses ini pasti terlihat sebagai program lain dari folder
-            ' pemasangan: syarat pasang tidak perlu membaca ulang daftar proses selama 3 detik (bacaan
-            ' ulang itu untuk peluncur Velopack yang segera keluar) sebelum agen siap mencetak.
+            ' Tanda ini fakta syarat pasang, bukan dugaan atas isi daftar proses: daftar proses bisa
+            ' tidak terbaca, dan saat baru menyala daftar yang tidak terbaca berarti "pasang". Dengan
+            ' tanda ini jawabannya WindowOpenedAtStartup tanpa membaca daftar proses dan tanpa
+            ' menunggu 3 detik (UpdateGate.DecideUpdateApply, UpdateGate.ShouldRecheckAtStartup).
+            ' Pemasangannya menyusul lewat pemeriksaan berkala (jendela ditutup + agen menganggur)
+            ' atau pada nyala tanpa jendela berikutnya (nyala otomatis Windows).
             If WindowLaunchGate.ShouldOpenWindow(windowDecision) AndAlso WindowLauncher.Launch() Then Updater.MarkWindowLaunchedAtStartup()
         End If
 

@@ -211,8 +211,9 @@ mengunduh dan memasang dipisah:
   | Tidak sedang memeriksa/mengunduh | bendera di `Updater` (unduhan juga menulis ulang `Update.exe`) |
   | Pasang Otomatis driver tidak berjalan | `PrinterSetup.IsRunning()` |
   | Agen menganggur 10 menit (tanpa cetak / Pasang Otomatis) | hanya pemeriksaan berkala; saat baru menyala tidak menunggu. Diukur dengan penghitung waktu tetap (`Stopwatch`), bukan jam dinding: mengubah jam Windows tidak mengubah hitungan. Komputer yang baru bangun dari tidur (detak pemeriksaan terlambat 3 menit atau lebih): detak itu tidak memasang, dan jarak detak itu dikurangkan dari lama menganggur (`UpdateGate.ShiftActivityTimestamp`) — waktu menyala sebelum tidur tetap terhitung, waktu tidur tidak. Tidur yang lebih pendek dari 3 menit tidak dikenali dan terhitung menganggur |
-  | Tidak ada program LAIN yang hidup dari folder pemasangan | daftar proses Windows (`InstallFolderProcesses.ScanFolder`): jalur exe tiap proses dibandingkan dengan folder pemasangan; agen sendiri dikecualikan lewat nomor prosesnya; folder pemasangan diseragamkan dulu ke bentuk jalur daftar proses (`UpdateGate.AlignInstallFolder`) supaya agen selalu mengenali dirinya. Daftar hanya dibaca bila semua syarat lain sudah terpenuhi (`UpdateGate.NeedsProcessScan`), bukan tiap menit. Saat baru menyala diperiksa ulang paling lama 3 detik: peluncur Velopack (ikon → `Update.exe start`) masih hidup sesaat; bila agen itu sendiri baru menyalakan jendela GamaPOS (DA-11), pemeriksaan ulang dilewati karena jendela itu pasti masih hidup, sehingga agen tidak menunda siap cetak. Bacaan ulang yang gagal sesudah program lain terlihat dihitung "masih menunggu", bukan "aman" (`UpdateGate.StartupRecheckDecision`) |
-  | Daftar proses terbaca | pemeriksaan berkala: tidak terbaca (atau agen tidak mengenali dirinya di daftar) = tidak memasang. **Saat baru menyala** daftar yang tidak terbaca TIDAK menahan pemasangan selama tidak ada program lain yang terlihat — sama dengan agen 1.5.1 saat menyala. Alasannya: pasang otomatis bawaan Velopack sudah dimatikan, jadi komputer yang daftar prosesnya selalu gagal dibaca akan berhenti memperbarui diri selamanya dan hanya tertolong `Setup.exe` |
+  | Saat baru menyala: proses ini tidak baru menyalakan jendela GamaPOS (DA-11) | tanda yang dipasang `Program.Main` begitu `GamaPOS.exe` berhasil dinyalakan (ikon diklik selagi agen mati), diteruskan sebagai fakta `UpdateApplyFacts.WindowOpenedAtStartup`. Agen itu tidak memasang pada nyala tersebut, **apa pun isi daftar proses** — juga bila daftarnya tidak terbaca, yang saat baru menyala berarti "pasang" (baris terakhir tabel ini) dan dulu membuat Velopack menutup jendela yang baru dibuka. Daftar proses tidak dibaca dan agen tidak menunggu 3 detik sebelum siap cetak. Hanya berlaku saat baru menyala: sesudahnya pemeriksaan berkala memutuskan dari daftar proses (jendela ditutup + agen menganggur 10 menit = pasang), dan nyala tanpa jendela (nyala otomatis Windows `--autostart`) tetap memasang saat menyala. Paket tanpa `GamaPOS.exe`: tanda ini tidak pernah dipasang, perilakunya sama persis dengan sebelumnya |
+  | Tidak ada program LAIN yang hidup dari folder pemasangan | daftar proses Windows (`InstallFolderProcesses.ScanFolder`): jalur exe tiap proses dibandingkan dengan folder pemasangan; agen sendiri dikecualikan lewat nomor prosesnya; folder pemasangan diseragamkan dulu ke bentuk jalur daftar proses (`UpdateGate.AlignInstallFolder`) supaya agen selalu mengenali dirinya. Daftar hanya dibaca bila semua syarat lain sudah terpenuhi (`UpdateGate.NeedsProcessScan`), bukan tiap menit. Saat baru menyala diperiksa ulang paling lama 3 detik selama jawabannya masih "ada program lain" (`UpdateGate.ShouldRecheckAtStartup`): peluncur Velopack (ikon → `Update.exe start`) masih hidup sesaat. Bacaan ulang yang gagal sesudah program lain terlihat dihitung "masih menunggu", bukan "aman" (`UpdateGate.StartupRecheckDecision`) |
+  | Daftar proses terbaca | pemeriksaan berkala: tidak terbaca (atau agen tidak mengenali dirinya di daftar) = tidak memasang. **Saat baru menyala** daftar yang tidak terbaca TIDAK menahan pemasangan selama tidak ada program lain yang terlihat — sama dengan agen 1.5.1 saat menyala — kecuali proses itu baru menyalakan jendela GamaPOS (baris di atas). Alasannya: pasang otomatis bawaan Velopack sudah dimatikan, jadi komputer yang daftar prosesnya selalu gagal dibaca akan berhenti memperbarui diri selamanya dan hanya tertolong `Setup.exe` |
 
 - Pasang otomatis bawaan Velopack saat program dinyalakan **dimatikan** (`SetAutoApplyOnStartup(False)` di `Program.Main`).
   Bawaannya menyala dan berjalan sebelum pemeriksaan agen kedua, sehingga exe agen mana pun yang dinyalakan akan memasang.
@@ -270,12 +271,12 @@ semua subdomainnya" disimpan untuk build rilis (`WindowRules.IsMainHostAllowed(h
 | Login | Folder data `%LOCALAPPDATA%\GamaPrintAgent\window\` (bukan di samping exe, yang diganti tiap pembaruan) | `WindowPaths.UserDataFolder` |
 | Keamanan | Tanpa host object dan tanpa web message; alat pengembang, isi otomatis formulir, dan simpan sandi mati; tidak meminta hak admin | `PosForm.Configure`, `app.manifest`; dijaga langkah CI |
 | Mesin browser mati | Proses halaman mati: muat ulang. Proses browser mati: komponen dibuat ulang. Lebih dari 3 kali dalam 60 detik: pengguna ditanya | `WindowRules.DecideRecovery` |
-| Komponen gagal dibuat | Dicoba lagi sendiri tiga kali (jeda 1, 2, 4 detik), baru pengguna ditanya "Coba lagi" atau "Tutup". Asalnya run CI 51949717092: tepat sesudah pemasang resmi WebView2 selesai dengan kode 0, pembuatan komponen pertama gagal seketika (`0x80004004`) | `WindowRules.StartRetryDelayMs`, `PosForm.StartView` |
+| Komponen gagal dibuat | Dicoba lagi sendiri tiga kali (jeda 1, 2, 4 detik), baru pengguna ditanya "Coba lagi" atau "Tutup"; sesudah jatah itu habis tiap kegagalan langsung ditanyakan. Jatahnya baru dipulihkan sesudah halaman berhasil diminta (`Navigate`), jadi kegagalan di langkah itu ikut dicoba lagi dan ikut mengurangi jatah. Pesan "Coba lagi" tidak menumpuk: selagi satu tampil, kabar gagal berikutnya diabaikan. Asalnya run CI 51949717092: tepat sesudah pemasang resmi WebView2 selesai dengan kode 0, pembuatan komponen pertama gagal seketika (`0x80004004`). Dibuktikan `ci/window-smoke.ps1` langkah 8 dengan kegagalan buatan (setelan uji `fail_view_starts`) | `WindowRules.StartRetryDelayMs`, `PosForm.StartView`, `PosForm.AskRetry` |
 | Menutup jendela | Jendela bertanya ke halaman (satu arah, `ExecuteScriptAsync`) apakah simpanan halaman punya kunci berawalan `gamapos:cashier-carts:` atau `gamapos:cashier-entries:`; bila ada, kasir ditanya dulu | `WindowRules.CartCheckScript`, `PosForm.ConfirmClose` |
-| Komputer tanpa WebView2 | Diperiksa sebelum komponen dibuat; pesan dua tombol: pasang WebView2 (pemasang resmi Microsoft, tanpa hak admin) atau buka GamaPOS di browser. Pemasang dijalankan dengan `/silent /install`, satu-satunya baris perintah di dokumen Microsoft; berhasil hanya bila kode keluarnya 0 dan WebView2 lalu terbaca. Catatan jendela memuat `pemasang WebView2 selesai, kode N` | `RuntimeSetup.vb` |
+| Komputer tanpa WebView2 | Diperiksa sebelum komponen dibuat; pesan dua tombol: pasang WebView2 (pemasang resmi Microsoft, tanpa hak admin) atau buka GamaPOS di browser. Pemasang dijalankan dengan `/silent /install`, satu-satunya baris perintah di dokumen Microsoft. Hasilnya satu fungsi murni (`WindowRules.DecideInstallOutcome`): di komputer yang sungguh tanpa WebView2, siap = WebView2 terbaca sesudah pemasang, apa pun kode keluarnya; bila keadaan itu hanya ditiru setelan uji (WebView2 selalu terbaca), siap = kode keluar 0. Pemasang yang belum selesai sesudah 15 menit dan WebView2 belum terbaca: pesan berganti menjadi "WebView2 masih dipasang…" dan tombol pasang **tidak** dinyalakan lagi, supaya pemasang kedua tidak berjalan bersamaan. Catatan jendela memuat `pemasang WebView2 selesai, kode N` | `RuntimeSetup.vb`, `WindowRules.DecideInstallOutcome` |
 | Pengenal browser | Pengenal bawaan WebView2 + ` GamaPOSDesktop/<versi>` | `WindowRules.BuildUserAgent` |
-| Satu jendela | Satu proses jendela per pengguna; proses kedua hanya meminta jendela yang ada tampil ke depan. Bila jendela utama sudah ditutup dan yang tersisa jendela kedua, permintaan itu membuka jendela utama baru di alamat awal. Catatan jendela memuat hasilnya (`ikon diklik lagi: …; di depan: ya` atau `ditolak Windows`) | `Program.vb`, `NativeMethods.vb`, `WindowContext.BringToFront` |
-| Pengenal taskbar | Proses jendela memasang AppUserModelID yang sama dengan pintasan paket (`velopack.GamaPrintAgent`, `shortcutAumid` di nuspec) sebelum ada jendela yang tampil, supaya tombol taskbar jendela menyatu dengan pintasan GamaPOS dan pin dari tombol itu menunjuk exe agen | `WindowRules.TaskbarAppId`, `Program.vb`; nilai di paket dijaga `ci/test-package.ps1` |
+| Satu jendela | Satu proses jendela per pengguna; proses kedua hanya meminta jendela yang ada tampil ke depan. Bila jendela utama sudah ditutup dan yang tersisa jendela kedua, permintaan itu membuka jendela utama baru di alamat awal. Catatan jendela memuat hasilnya (`ikon diklik lagi: …; di depan: ya` atau `ditolak Windows`). Kunci "satu proses" dilepas begitu jendela terakhir tertutup, bukan saat proses berakhir, supaya ikon yang diklik selagi proses lama masih membereskan diri membuka jendela baru | `Program.vb` (`ReleaseInstanceLock`), `NativeMethods.vb`, `WindowContext.BringToFront`, `WindowContext.OnWindowClosed` |
+| Pengenal taskbar | Proses jendela memasang AppUserModelID yang sama dengan pintasan paket (`velopack.GamaPrintAgent`, `shortcutAumid` di nuspec) sebelum ada jendela yang tampil, supaya tombol taskbar jendela menyatu dengan pintasan GamaPOS dan pin dari tombol itu menunjuk exe agen. Tiap nyala menulis satu baris catatan: `pengenal taskbar terpasang: velopack.GamaPrintAgent` hanya bila Windows melaporkan balik pengenal itu (dibaca sesudah dipasang), selain itu `pengenal taskbar tidak terpasang, kode …` | `WindowRules.TaskbarAppId`, `Program.vb`, `NativeMethods.ReadTaskbarAppId`; nilai di paket dijaga `ci/test-package.ps1`, baris catatannya dituntut `ci/window-smoke.ps1` (satu per nyala) |
 | Pustaka pemuat WebView2 | Proyek dibangun AnyCPU dengan `PlatformTarget` tertulis, sehingga pemuat x86, x64, dan arm64 ikut di `runtimes\win-*\native\`. Jendela memuat pemuat dari jalur penuh di folder exe sebelum memakai WebView2; bila berkasnya tidak ada, jendela berhenti dengan pesan. Tanpa keduanya Windows mencari `WebView2Loader.dll` lewat PATH dan pustaka milik program lain bisa termuat (terjadi di run CI 51944435982) | `PosWindow.vbproj`, `RuntimeSetup.LoadOwnLoader`; dijaga `ci/window-smoke.ps1` |
 
 Unduhan, dialog cetak browser, Layar penuh, dan menu klik kanan dibiarkan bawaan WebView2 (diputuskan sesudah uji, DA-18).
@@ -289,7 +290,9 @@ jendela: nyala otomatis Windows (catatan `HKCU\…\Run` kini berakhiran `--autos
 Nyala pertama sesudah installer (kait `OnFirstRun`) membuka jendela. Aturannya satu fungsi murni,
 `WindowLaunchGate.DecideWindowLaunch`. **Tanpa `GamaPOS.exe` di folder exe agen (paket tanpa jendela) tidak ada yang
 berubah**: jendela tidak dibuka dan catatan nyala otomatis ditulis tanpa tanda, persis seperti sebelumnya. Jendela
-dinyalakan sebelum syarat pasang ditanyakan, sehingga paket pembaruan yang sudah terunduh menunggu sampai jendela ditutup.
+dinyalakan sebelum syarat pasang ditanyakan, dan agen yang berhasil menyalakannya tidak memasang pembaruan pada nyala
+itu (§Pembaruan diri, baris "tidak baru menyalakan jendela GamaPOS"): paket yang sudah terunduh menunggu sampai jendela
+ditutup dan agen menganggur 10 menit, atau sampai nyala tanpa jendela berikutnya (masuk Windows).
 
 **Setelan uji** — berkas `%LOCALAPPDATA%\GamaPrintAgent\window-test-settings.txt`, dibaca sekali saat jendela dinyalakan,
 satu `nama=nilai` per baris (`#` = komentar). Selama berkas itu ada, dan selalu di jendela percobaan, judul jendela
@@ -301,6 +304,28 @@ menyebut host halaman yang sedang tampil.
 | `simulate_missing_webview2=1` | Meniru komputer tanpa WebView2: pesan dua tombol tampil walau WebView2 terpasang (DA-25) |
 | `local_network_checks=1` | Menyalakan pemeriksaan jaringan lokal WebView2 (`--enable-features=msWebViewAllowLocalNetworkAccessChecks`), yang bawaannya masih mati, supaya jawaban izin jendela bisa diuji (DA-15) |
 | `devtools=1` | Menyalakan alat pengembang dan membukanya di jendela utama, untuk memeriksa halaman saat uji |
+| `fail_view_starts=N` | Menggagalkan dengan sengaja `N` pembuatan komponen WebView2 pertama di proses itu (1 sampai 10; nilai lain tidak berlaku), untuk membuktikan coba-lagi-sendiri dan pesan "Coba lagi": `2` = jendela terbuka sendiri sesudah dua percobaan ulang, `4` = pengguna ditanya. Hanya dibaca dari berkas ini; tanpa berkas tidak ada kegagalan buatan |
+
+**Yang diketahui belum tertutup di jendela percobaan** (dicatat, belum dibetulkan; masuk daftar uji mesin Windows):
+
+- Pesan "GamaPOS butuh Microsoft Edge WebView2…" tidak dibawa ke depan saat ikon diklik lagi: permintaan "tampil ke
+  depan" hanya didengarkan jendela GamaPOS, dan pesan itu tampil sebelum ada jendela. Proses kedua tetap keluar; pesan
+  yang tertutup jendela lain harus dicari pengguna di taskbar.
+- Navigasi halaman utama yang dibatalkan jendela (alamat di luar daftar, termasuk host produksi di jendela percobaan)
+  masih bisa mengirim satu permintaan `GET` ke alamat itu sebelum batal — dokumen Microsoft untuk
+  `CoreWebView2NavigationStartingEventArgs.Cancel`: "For performance reasons, GET HTTP requests may happen". Halamannya
+  tidak tampil dan tidak ada yang dikirim selain permintaan pembuka itu, tetapi "tidak pernah menyentuh produksi" di
+  tingkat jaringan tidak dijamin oleh pembatalan saja.
+- Yang belum terbukti berjalan (kodenya ada, belum ada uji yang memaksanya): `Navigate` yang gagal sesudah komponen jadi
+  (kini ikut dicoba lagi); kabar ganda `ProcessFailed` saat jatah pemulihan habis (kini satu pesan saja); ikon yang
+  diklik selagi proses jendela lama sedang berakhir (kunci kini dilepas lebih awal); pemasang WebView2 yang melewati 15
+  menit atau berakhir dengan kode bukan nol di komputer yang sungguh tanpa WebView2. Pemasangan WebView2 dari keadaan
+  kosong juga belum terbukti (runner CI sudah punya WebView2).
+- Agen yang baru menyalakan jendela tidak memasang pembaruan pada nyala itu. Di komputer yang daftar prosesnya selalu
+  gagal dibaca, pemeriksaan berkala juga tidak memasang, jadi pembaruan hanya terpasang pada nyala tanpa jendela (nyala
+  otomatis Windows). Bila di komputer seperti itu nyala otomatis agen dimatikan pengguna (Task Manager → Startup) dan
+  agen selalu dinyalakan lewat ikon, pembaruan tidak terpasang sampai `Setup.exe` dijalankan. Tandanya di log agen:
+  `Update: … belum dipasang (Startup): WindowOpenedAtStartup` berulang tiap hari bersama `daftar proses tidak terbaca`.
 
 **Paket percobaan** (job CI `trial-window-package`, jalur DA-09): tiap PR dari cabang repo ini menghasilkan dua berkas
 hasil run — bukan rilis, pre-release, atau tag. Isinya paket berjudul `GamaPOS`, pengenal paket tetap `GamaPrintAgent`,
@@ -320,7 +345,7 @@ sungguhan, yang kelak menggantikannya dengan sendirinya. Di Windows:
 ## CI
 
 `.github/workflows/ci.yml` (windows-latest, tiap push/PR): grep larangan uninstall driver (aturan mutlak 2) dan satu pintu
-pasang pembaruan → `dotnet build` Release → `ci/SchemaGateTests` (.NET 8) → `ci/UpdateGateNet48Tests` (syarat pasang
+pasang pembaruan (termasuk sambungan tanda "baru menyalakan jendela" ke syarat pasang, DA-11) → `dotnet build` Release → `ci/SchemaGateTests` (.NET 8) → `ci/UpdateGateNet48Tests` (syarat pasang
 pembaruan di .NET Framework 4.8, runtime agen) → `ci/smoke.ps1`: jalankan exe sebagai proses latar, tunggu `:9111`, periksa bentuk `/health` (versi = `<Version>`),
 `/printers`, `/setup/status`, `/print/test`, katalog uji (sah/diubah/rusak), lalu putar 17 fixture ke `POST /print` dengan
 `printers.json` yang memetakan semua peran ke printer virtual "Generic / Text Only" berport berkas (tanpa dialog); 1.2.0
@@ -351,9 +376,14 @@ proyeknya; dan menjalankan uji aturan jendela serta keputusan "buka jendela" di 
 `window-smoke` (`ci/window-smoke.ps1`) menyalakan `GamaPOS.exe` sungguhan di desktop runner: jendela terbuka dengan
 WebView2, folder datanya di `%LOCALAPPDATA%\GamaPrintAgent\window\`, proses kedua keluar, jendela pulih sesudah proses
 WebView2 dimatikan paksa, pesan "tanpa WebView2" tampil dengan dua tombolnya, alamat uji di luar `gamapos.id`
-ditolak, dan alamat uji ke host produksi ditolak. Tombol "Pasang WebView2" ditekan lewat kode produk: pemasang resmi
-terunduh, tanda tangannya lolos, dan ia dijalankan dengan `/silent /install`; kode keluarnya dicetak. Runner sudah punya
-WebView2, jadi pemasangan dari keadaan kosong tidak terbukti di CI. Halaman yang dibuka hanya halaman masuk staging;
+ditolak, dan alamat uji ke host produksi ditolak (judulnya dibaca sesudah catatan jendela mencatat halaman pertama
+selesai dimuat; tanpa itu langkahnya gagal). Komponen WebView2 digagalkan dengan sengaja (`fail_view_starts`): dua kali
+= jendela mencoba lagi sendiri dan terbuka tanpa tindakan pengguna; empat kali = pesan "Coba lagi / Tutup" tampil dan
+"Coba lagi" membuka halamannya. Tombol "Pasang WebView2" ditekan lewat kode produk: pemasang resmi terunduh, tanda
+tangannya lolos, dan ia dijalankan dengan `/silent /install`; kode keluarnya dicetak. Runner sudah punya WebView2, jadi
+pemasangan dari keadaan kosong tidak terbukti di CI; bila pemasang di runner berakhir dengan kode bukan nol atau belum
+selesai dalam 7 menit, run tetap hijau tetapi keluarannya ditutup dengan daftar "tidak terbukti di run ini". Di akhir,
+baris `pengenal taskbar terpasang` dituntut ada satu per nyala jendela (tujuh nyala). Halaman yang dibuka hanya halaman masuk staging;
 tombol kasir, login, cetak, ikon, dan pembaruan dibuktikan di mesin uji, bukan di CI. Job `trial-window-package` membuat paket percobaan (§Jendela GamaPOS percobaan).
 
 Ambil dengan `gh run download <id-run> -n <nama berkas hasil run>`, **hanya dari run milik cabang repo ini** (job ini

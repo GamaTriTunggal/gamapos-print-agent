@@ -117,10 +117,11 @@ Module Updater
     End Sub
 
     ' DA-11: proses ini sendiri baru saja menyalakan jendela GamaPOS (ikon diklik selagi agen mati).
-    ' Jendela itu program dari folder pemasangan yang hidup lama, bukan peluncur Velopack yang segera
-    ' keluar: bacaan ulang daftar proses saat agen baru menyala (StartupLauncherGraceMs) tidak akan
-    ' mengubah jawaban "program lain berjalan" dan hanya menunda agen siap mencetak, jadi dilewati.
-    ' Tanpa exe jendela di paket tanda ini tidak pernah dipasang.
+    ' Tanda ini menjadi fakta syarat pasang (UpdateApplyFacts.WindowOpenedAtStartup): pada nyala ini
+    ' pembaruan tidak dipasang, daftar proses tidak dibaca, dan agen tidak menunggu 3 detik sebelum
+    ' siap mencetak. Sesudahnya pemeriksaan berkala yang memutuskan dari daftar proses. Seluruh
+    ' aturannya di UpdateGate.DecideUpdateApply. Tanpa exe jendela di paket tanda ini tidak pernah
+    ' dipasang.
     Friend Sub MarkWindowLaunchedAtStartup()
         _launchedWindowAtStartup = True
     End Sub
@@ -315,8 +316,7 @@ Module Updater
             decision = GatherAndDecide(trigger, pending IsNot Nothing, others)
             If trigger = UpdateApplyTrigger.Startup Then
                 Dim waitedMs As Integer = 0
-                While decision = UpdateApplyDecision.OtherProcessRunning AndAlso Not _launchedWindowAtStartup AndAlso
-                      waitedMs < StartupLauncherGraceMs
+                While ShouldRecheckAtStartup(trigger, decision, waitedMs, StartupLauncherGraceMs)
                     Thread.Sleep(StartupLauncherPollMs)
                     waitedMs += StartupLauncherPollMs
                     ' Bacaan ulang yang gagal sesudah program lain terlihat = masih menunggu, bukan
@@ -397,6 +397,7 @@ Module Updater
             .DownloadInProgress = _downloading,
             .SetupRunning = PrinterSetup.IsRunning(),
             .IdleTime = Program.IdleTime(),
+            .WindowOpenedAtStartup = _launchedWindowAtStartup,
             .ProcessScanOk = True,
             .OtherProcessCount = 0}
         others = New List(Of RunningProcess)()

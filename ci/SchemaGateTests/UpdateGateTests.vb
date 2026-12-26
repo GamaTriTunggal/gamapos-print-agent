@@ -35,7 +35,7 @@ Module UpdateGateTests
         CheckInstallFolderScan()
         CheckAlignInstallFolder()
         CheckUpdateUrl()
-        Console.WriteLine("Update gate (DA-04/DA-08) on " & RuntimeInformation.FrameworkDescription & ": apply decision over every fact combination, reasons, failed-apply hold, attempted-version argument, idle clock, sleep excluded from idle, startup recheck, path-free error text, install-folder scan and loopback-only update URL passed (not a Windows update run).")
+        Console.WriteLine("Update gate (DA-04/DA-08) on " & RuntimeInformation.FrameworkDescription & ": apply decision over every fact combination, reasons, no apply on the start that opened the window, failed-apply hold, attempted-version argument, idle clock, sleep excluded from idle, startup recheck, path-free error text, install-folder scan and loopback-only update URL passed (not a Windows update run).")
         CheckLiveProcessScan()
     End Sub
 
@@ -125,8 +125,9 @@ Module UpdateGateTests
     ' terpisah: memasang HANYA bila agen pertama, ada paket terunduh, versi itu
     ' tidak gagal dipasang dan tidak ditarik sumber, tidak sedang mengunduh,
     ' Pasang otomatis diam, tidak ada program lain dari folder pemasangan, dan
-    ' (baru menyala: bukan dinyalakan ulang oleh Velopack | berkala: menganggur
-    ' >= 10 menit DAN daftar proses terbaca).
+    ' (baru menyala: bukan dinyalakan ulang oleh Velopack DAN proses ini tidak baru
+    ' menyalakan jendela GamaPOS | berkala: menganggur >= 10 menit DAN daftar
+    ' proses terbaca).
     Private Sub CheckEveryCombination()
         Dim flags As Boolean() = {False, True}
         Dim idles As TimeSpan() = {
@@ -145,39 +146,63 @@ Module UpdateGateTests
                                 For Each downloading In flags
                                     For Each setup In flags
                                         For Each idle In idles
-                                            For Each scanOk In flags
-                                                For Each others In counts
-                                                    Dim facts As New UpdateApplyFacts With {
-                                                        .Trigger = trigger, .IsPrimaryInstance = primary, .HasPendingUpdate = pending,
-                                                        .RestartedByUpdater = restarted, .LastApplyFailed = failed,
-                                                        .WithdrawnBySource = withdrawn, .DownloadInProgress = downloading,
-                                                        .SetupRunning = setup, .IdleTime = idle, .ProcessScanOk = scanOk,
-                                                        .OtherProcessCount = others}
-                                                    Dim atStartup As Boolean = (trigger = UpdateApplyTrigger.Startup)
-                                                    Dim timing As Boolean = If(atStartup, Not restarted, idle >= TimeSpan.FromMinutes(10))
-                                                    Dim folderClear As Boolean = If(atStartup, others = 0, scanOk AndAlso others = 0)
-                                                    Dim otherConditions As Boolean = primary AndAlso pending AndAlso Not failed AndAlso
-                                                        Not withdrawn AndAlso Not downloading AndAlso Not setup AndAlso timing
-                                                    Dim expected As Boolean = otherConditions AndAlso folderClear
-                                                    Dim actual As UpdateApplyDecision = DecideUpdateApply(facts)
-                                                    If (actual = UpdateApplyDecision.Apply) <> expected Then
-                                                        Throw New InvalidOperationException("Syarat pasang salah: " & Describe(facts) & " -> " & actual.ToString())
-                                                    End If
-                                                    ' Daftar proses hanya dibaca bila semua syarat lain terpenuhi; bila tidak,
-                                                    ' jawabannya harus sama dengan jawaban tanpa membaca daftar (terbaca, kosong).
-                                                    If NeedsProcessScan(facts) <> otherConditions Then
-                                                        Throw New InvalidOperationException("NeedsProcessScan salah: " & Describe(facts))
-                                                    End If
-                                                    If Not otherConditions AndAlso actual <> DecideUpdateApply(facts.WithScan(True, 0)) Then
-                                                        Throw New InvalidOperationException("Jawaban tanpa daftar proses berbeda: " & Describe(facts))
-                                                    End If
-                                                    If otherConditions AndAlso actual <> UpdateApplyDecision.Apply AndAlso
-                                                       actual <> UpdateApplyDecision.ProcessScanFailed AndAlso actual <> UpdateApplyDecision.OtherProcessRunning Then
-                                                        Throw New InvalidOperationException("Alasan menolak bukan dari daftar proses: " & Describe(facts) & " -> " & actual.ToString())
-                                                    End If
-                                                    total += 1
-                                                    If expected Then applied += 1
-                                                    If otherConditions Then scanned += 1
+                                            For Each windowOpened In flags
+                                                For Each scanOk In flags
+                                                    For Each others In counts
+                                                        Dim facts As New UpdateApplyFacts With {
+                                                            .Trigger = trigger, .IsPrimaryInstance = primary, .HasPendingUpdate = pending,
+                                                            .RestartedByUpdater = restarted, .LastApplyFailed = failed,
+                                                            .WithdrawnBySource = withdrawn, .DownloadInProgress = downloading,
+                                                            .SetupRunning = setup, .IdleTime = idle,
+                                                            .WindowOpenedAtStartup = windowOpened, .ProcessScanOk = scanOk,
+                                                            .OtherProcessCount = others}
+                                                        Dim atStartup As Boolean = (trigger = UpdateApplyTrigger.Startup)
+                                                        ' Baru menyala: tidak dinyalakan ulang Velopack, dan proses ini tidak baru
+                                                        ' menyalakan jendela. Berkala: tanda jendela tidak dihitung sama sekali.
+                                                        Dim timing As Boolean = If(atStartup, Not restarted AndAlso Not windowOpened, idle >= TimeSpan.FromMinutes(10))
+                                                        Dim folderClear As Boolean = If(atStartup, others = 0, scanOk AndAlso others = 0)
+                                                        Dim otherConditions As Boolean = primary AndAlso pending AndAlso Not failed AndAlso
+                                                            Not withdrawn AndAlso Not downloading AndAlso Not setup AndAlso timing
+                                                        Dim expected As Boolean = otherConditions AndAlso folderClear
+                                                        Dim actual As UpdateApplyDecision = DecideUpdateApply(facts)
+                                                        If (actual = UpdateApplyDecision.Apply) <> expected Then
+                                                            Throw New InvalidOperationException("Syarat pasang salah: " & Describe(facts) & " -> " & actual.ToString())
+                                                        End If
+                                                        ' Agen yang baru menyalakan jendela tidak pernah memasang pada nyala itu, apa pun
+                                                        ' isi daftar proses (terbaca atau tidak, ada program lain atau tidak).
+                                                        If atStartup AndAlso windowOpened AndAlso actual = UpdateApplyDecision.Apply Then
+                                                            Throw New InvalidOperationException("Agen yang baru menyalakan jendela memasang: " & Describe(facts))
+                                                        End If
+                                                        ' Tanda jendela hanya berlaku saat baru menyala: pemeriksaan berkala menjawab
+                                                        ' sama dengan atau tanpa tanda itu (pembaruan tidak tertahan selamanya).
+                                                        If Not atStartup Then
+                                                            Dim flipped As UpdateApplyFacts = facts.WithScan(scanOk, others)
+                                                            flipped.WindowOpenedAtStartup = Not windowOpened
+                                                            If DecideUpdateApply(flipped) <> actual Then
+                                                                Throw New InvalidOperationException("Tanda jendela mengubah jawaban berkala: " & Describe(facts))
+                                                            End If
+                                                        End If
+                                                        ' Tanpa tanda jendela (paket tanpa jendela, nyala otomatis Windows) jawabannya
+                                                        ' tidak pernah WindowOpenedAtStartup.
+                                                        If Not windowOpened AndAlso actual = UpdateApplyDecision.WindowOpenedAtStartup Then
+                                                            Throw New InvalidOperationException("Alasan jendela tanpa tanda jendela: " & Describe(facts))
+                                                        End If
+                                                        ' Daftar proses hanya dibaca bila semua syarat lain terpenuhi; bila tidak,
+                                                        ' jawabannya harus sama dengan jawaban tanpa membaca daftar (terbaca, kosong).
+                                                        If NeedsProcessScan(facts) <> otherConditions Then
+                                                            Throw New InvalidOperationException("NeedsProcessScan salah: " & Describe(facts))
+                                                        End If
+                                                        If Not otherConditions AndAlso actual <> DecideUpdateApply(facts.WithScan(True, 0)) Then
+                                                            Throw New InvalidOperationException("Jawaban tanpa daftar proses berbeda: " & Describe(facts))
+                                                        End If
+                                                        If otherConditions AndAlso actual <> UpdateApplyDecision.Apply AndAlso
+                                                           actual <> UpdateApplyDecision.ProcessScanFailed AndAlso actual <> UpdateApplyDecision.OtherProcessRunning Then
+                                                            Throw New InvalidOperationException("Alasan menolak bukan dari daftar proses: " & Describe(facts) & " -> " & actual.ToString())
+                                                        End If
+                                                        total += 1
+                                                        If expected Then applied += 1
+                                                        If otherConditions Then scanned += 1
+                                                    Next
                                                 Next
                                             Next
                                         Next
@@ -189,10 +214,11 @@ Module UpdateGateTests
                 Next
             Next
         Next
-        ' 2 pemicu x 2^7 x 6 lama menganggur x 2 x 3 = 9216. Yang boleh memasang: baru menyala 12
-        ' (6 lama menganggur x 2 keadaan daftar; lama menganggur tidak dihitung) + berkala 6 (dua nilai
-        ' "dinyalakan ulang" x tiga lama >= 10 menit). Yang membaca daftar proses: 36 + 36.
-        If total <> 9216 OrElse applied <> 18 OrElse scanned <> 72 Then
+        ' 2 pemicu x 2^8 x 6 lama menganggur x 2 x 3 = 18432. Yang boleh memasang: baru menyala 12
+        ' (6 lama menganggur x 2 keadaan daftar; lama menganggur tidak dihitung; HANYA tanpa tanda
+        ' jendela) + berkala 12 (dua nilai "dinyalakan ulang" x dua nilai tanda jendela x tiga lama
+        ' >= 10 menit). Yang membaca daftar proses: 36 + 72.
+        If total <> 18432 OrElse applied <> 24 OrElse scanned <> 108 Then
             Throw New InvalidOperationException("Jumlah kombinasi syarat pasang berubah: " & total & " / " & applied & " / " & scanned)
         End If
         If RequiredIdle <> TimeSpan.FromMinutes(10) Then Throw New InvalidOperationException("Lama menganggur bukan 10 menit.")
@@ -202,9 +228,11 @@ Module UpdateGateTests
         ' WithScan menyalin semua fakta lain apa adanya.
         Dim original As UpdateApplyFacts = Safe(UpdateApplyTrigger.Periodic)
         original.RestartedByUpdater = True
+        original.WindowOpenedAtStartup = True
         original.OtherProcessCount = 2
         Dim copy As UpdateApplyFacts = original.WithScan(False, 5)
         If copy Is original OrElse copy.ProcessScanOk OrElse copy.OtherProcessCount <> 5 OrElse original.OtherProcessCount <> 2 OrElse
+           Not copy.WindowOpenedAtStartup OrElse
            Not original.ProcessScanOk OrElse Describe(copy.WithScan(True, 2)) <> Describe(original) Then
             Throw New InvalidOperationException("WithScan mengubah fakta lain.")
         End If
@@ -307,6 +335,8 @@ Module UpdateGateTests
         ExpectDecision("DA-04 (4) agen dinyalakan tanpa program kedua", cold, UpdateApplyDecision.Apply)
         cold.OtherProcessCount = 1
         ExpectDecision("agen dinyalakan saat program kedua hidup", cold, UpdateApplyDecision.OtherProcessRunning)
+
+        CheckWindowOpenedAtStartup()
 
         ' Beberapa syarat gagal bersamaan: alasan pertama menurut urutan pemeriksaan.
         Dim many As UpdateApplyFacts = Safe(UpdateApplyTrigger.Periodic)
@@ -568,6 +598,54 @@ Module UpdateGateTests
         Next
     End Sub
 
+    ' DA-11: agen yang baru menyalakan jendela GamaPOS (ikon diklik selagi agen mati) tidak memasang
+    ' pada nyala itu — juga bila daftar proses tidak terbaca — dan pembaruannya tidak hilang: nyala
+    ' tanpa jendela dan pemeriksaan berkala tetap memasang.
+    Private Sub CheckWindowOpenedAtStartup()
+        ' Skenario temuan: paket terunduh, agen mati, kasir mengeklik ikon, jendela dinyalakan, lalu
+        ' daftar proses tidak terbaca (nol program terlihat). Dulu jawabannya Apply dan Velopack
+        ' mematikan jendela yang baru dibuka.
+        Dim iconClick As UpdateApplyFacts = Safe(UpdateApplyTrigger.Startup)
+        iconClick.IdleTime = TimeSpan.Zero
+        iconClick.WindowOpenedAtStartup = True
+        iconClick.ProcessScanOk = False
+        ExpectDecision("ikon diklik, jendela dinyalakan, daftar tidak terbaca", iconClick, UpdateApplyDecision.WindowOpenedAtStartup)
+        ' Daftar terbaca dan jendela terlihat, terbaca dan (belum) terlihat, tidak terbaca tetapi terlihat:
+        ' jawabannya sama, dan daftar proses tidak perlu dibaca sama sekali.
+        For Each scan In {(Ok:=True, Others:=1), (Ok:=True, Others:=0), (Ok:=False, Others:=1), (Ok:=False, Others:=0), (Ok:=True, Others:=3)}
+            ExpectDecision("ikon diklik, jendela dinyalakan, daftar " & scan.Ok & "/" & scan.Others,
+                           iconClick.WithScan(scan.Ok, scan.Others), UpdateApplyDecision.WindowOpenedAtStartup)
+            If NeedsProcessScan(iconClick.WithScan(scan.Ok, scan.Others)) Then
+                Throw New InvalidOperationException("Daftar proses dibaca walau agen baru menyalakan jendela.")
+            End If
+        Next
+        ' Alasan lain yang lebih dulu tetap menang (urutan alasan di log tidak berubah).
+        Dim noPackage As UpdateApplyFacts = iconClick.WithScan(True, 0)
+        noPackage.HasPendingUpdate = False
+        ExpectDecision("jendela dinyalakan, tanpa paket", noPackage, UpdateApplyDecision.NoPendingUpdate)
+        Dim settingUp As UpdateApplyFacts = iconClick.WithScan(True, 0)
+        settingUp.SetupRunning = True
+        ExpectDecision("jendela dinyalakan, Pasang otomatis berjalan", settingUp, UpdateApplyDecision.SetupRunning)
+
+        ' Pembaruan TIDAK menjadi "tidak pernah terpasang":
+        ' (1) nyala tanpa jendela (nyala otomatis Windows "--autostart", atau paket tanpa jendela) tetap
+        '     memasang saat menyala, juga bila daftar proses tidak terbaca — sama dengan sebelum DA-11;
+        Dim autoStart As UpdateApplyFacts = Safe(UpdateApplyTrigger.Startup)
+        autoStart.IdleTime = TimeSpan.Zero
+        ExpectDecision("nyala tanpa jendela, daftar terbaca", autoStart, UpdateApplyDecision.Apply)
+        ExpectDecision("nyala tanpa jendela, daftar tidak terbaca", autoStart.WithScan(False, 0), UpdateApplyDecision.Apply)
+        If Not NeedsProcessScan(autoStart) Then Throw New InvalidOperationException("Nyala tanpa jendela tidak membaca daftar proses.")
+        ' (2) proses yang sama, pemeriksaan berkala: tandanya tidak lagi dihitung. Jendela masih terbuka =
+        '     menunggu; jendela ditutup dan agen menganggur 10 menit = pasang.
+        Dim later As UpdateApplyFacts = Safe(UpdateApplyTrigger.Periodic)
+        later.WindowOpenedAtStartup = True
+        later.OtherProcessCount = 1
+        ExpectDecision("berkala, jendela yang tadi dinyalakan masih terbuka", later, UpdateApplyDecision.OtherProcessRunning)
+        ExpectDecision("berkala, jendela sudah ditutup", later.WithScan(True, 0), UpdateApplyDecision.Apply)
+        ExpectDecision("berkala, jendela sudah ditutup, daftar tidak terbaca", later.WithScan(False, 0), UpdateApplyDecision.ProcessScanFailed)
+        If Not NeedsProcessScan(later) Then Throw New InvalidOperationException("Pemeriksaan berkala tidak membaca daftar proses sesudah jendela dinyalakan.")
+    End Sub
+
     ' Masa tunggu saat agen baru menyala: bacaan ulang yang gagal sesudah program lain terlihat
     ' tidak berbalik menjadi "pasang".
     Private Sub CheckStartupRecheck()
@@ -590,11 +668,52 @@ Module UpdateGateTests
         For Each decision In {
             UpdateApplyDecision.OtherProcessRunning, UpdateApplyDecision.SetupRunning, UpdateApplyDecision.DownloadInProgress,
             UpdateApplyDecision.NoPendingUpdate, UpdateApplyDecision.LastApplyFailed, UpdateApplyDecision.WithdrawnBySource,
-            UpdateApplyDecision.RestartedByUpdater, UpdateApplyDecision.NotPrimaryInstance}
+            UpdateApplyDecision.RestartedByUpdater, UpdateApplyDecision.NotPrimaryInstance,
+            UpdateApplyDecision.WindowOpenedAtStartup, UpdateApplyDecision.ProcessScanFailed, UpdateApplyDecision.NotIdle}
             If StartupRecheckDecision(decision, True) <> decision OrElse StartupRecheckDecision(decision, False) <> decision Then
                 Throw New InvalidOperationException("Jawaban bacaan ulang diubah: " & decision.ToString())
             End If
         Next
+
+        ' Kapan daftar proses dibaca ulang sesudah jeda: hanya saat baru menyala, hanya selagi jawabannya
+        ' "ada program lain", dan hanya sebelum batas tunggu habis (batas agen: 3000 ms, jeda 250 ms).
+        Const grace As Integer = 3000
+        For Each waited In {0, 250, 2750, 2999}
+            If Not ShouldRecheckAtStartup(UpdateApplyTrigger.Startup, UpdateApplyDecision.OtherProcessRunning, waited, grace) Then
+                Throw New InvalidOperationException("Program lain terlihat saat menyala tetapi tidak dibaca ulang pada " & waited & " ms.")
+            End If
+        Next
+        For Each waited In {3000, 3250, Integer.MaxValue}
+            If ShouldRecheckAtStartup(UpdateApplyTrigger.Startup, UpdateApplyDecision.OtherProcessRunning, waited, grace) Then
+                Throw New InvalidOperationException("Bacaan ulang berlanjut melewati batas tunggu: " & waited & " ms.")
+            End If
+        Next
+        If ShouldRecheckAtStartup(UpdateApplyTrigger.Startup, UpdateApplyDecision.OtherProcessRunning, 0, 0) Then
+            Throw New InvalidOperationException("Batas tunggu nol tetap menunggu.")
+        End If
+        ' Jawaban lain mana pun langsung dipakai. Yang terpenting WindowOpenedAtStartup: agen yang baru
+        ' menyalakan jendela tidak menunggu 3 detik sebelum siap mencetak (dan tidak memasang).
+        For Each decision As UpdateApplyDecision In [Enum].GetValues(GetType(UpdateApplyDecision))
+            Dim expected As Boolean = (decision = UpdateApplyDecision.OtherProcessRunning)
+            If ShouldRecheckAtStartup(UpdateApplyTrigger.Startup, decision, 0, grace) <> expected Then
+                Throw New InvalidOperationException("Bacaan ulang saat menyala salah untuk jawaban " & decision.ToString())
+            End If
+            ' Pemeriksaan berkala tidak pernah menunggu.
+            If ShouldRecheckAtStartup(UpdateApplyTrigger.Periodic, decision, 0, grace) Then
+                Throw New InvalidOperationException("Pemeriksaan berkala menunggu bacaan ulang: " & decision.ToString())
+            End If
+        Next
+        ' Dari fakta sampai putaran tunggu: jendela baru dinyalakan → tidak ada bacaan ulang; program
+        ' lain terlihat tanpa tanda jendela (peluncur Velopack) → dibaca ulang seperti sebelumnya.
+        Dim opened As UpdateApplyFacts = Safe(UpdateApplyTrigger.Startup)
+        opened.WindowOpenedAtStartup = True
+        opened.OtherProcessCount = 1
+        If ShouldRecheckAtStartup(opened.Trigger, DecideUpdateApply(opened), 0, grace) Then
+            Throw New InvalidOperationException("Agen yang baru menyalakan jendela menunggu bacaan ulang.")
+        End If
+        If Not ShouldRecheckAtStartup(first.Trigger, DecideUpdateApply(first), 0, grace) Then
+            Throw New InvalidOperationException("Peluncur yang masih hidup saat menyala tidak ditunggu.")
+        End If
     End Sub
 
     ' Galat di log pembaruan: jenis + kode; teksnya hanya bila tidak memuat jalur berkas.
@@ -886,7 +1005,7 @@ Module UpdateGateTests
             .Trigger = trigger, .IsPrimaryInstance = True, .HasPendingUpdate = True, .RestartedByUpdater = False,
             .LastApplyFailed = False, .WithdrawnBySource = False,
             .DownloadInProgress = False, .SetupRunning = False, .IdleTime = TimeSpan.FromMinutes(10),
-            .ProcessScanOk = True, .OtherProcessCount = 0}
+            .WindowOpenedAtStartup = False, .ProcessScanOk = True, .OtherProcessCount = 0}
     End Function
 
     Private Sub ExpectDecision(name As String, facts As UpdateApplyFacts, expected As UpdateApplyDecision)
@@ -900,6 +1019,7 @@ Module UpdateGateTests
         Return f.Trigger.ToString() & " primary=" & f.IsPrimaryInstance & " pending=" & f.HasPendingUpdate &
             " restarted=" & f.RestartedByUpdater & " failed=" & f.LastApplyFailed & " withdrawn=" & f.WithdrawnBySource &
             " downloading=" & f.DownloadInProgress & " setup=" & f.SetupRunning &
-            " idle=" & f.IdleTime.ToString() & " scanOk=" & f.ProcessScanOk & " others=" & f.OtherProcessCount
+            " idle=" & f.IdleTime.ToString() & " windowOpened=" & f.WindowOpenedAtStartup &
+            " scanOk=" & f.ProcessScanOk & " others=" & f.OtherProcessCount
     End Function
 End Module
