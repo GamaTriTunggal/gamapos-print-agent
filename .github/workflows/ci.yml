@@ -221,6 +221,7 @@ jobs:
           ./ci/test-package.ps1 -Label trial -WithoutGithubPath -PackTitle "GamaPOS"
           -ExtraProjects src/PosWindow/PosWindow.vbproj
           -MustContain GamaPOS.exe,GamaPOS.exe.config,Microsoft.Web.WebView2.Core.dll,Microsoft.Web.WebView2.WinForms.dll,runtimes/win-x64/native/WebView2Loader.dll,runtimes/win-x86/native/WebView2Loader.dll,runtimes/win-arm64/native/WebView2Loader.dll
+          -MustNotContain WebView2Loader.dll,Microsoft.Web.WebView2.Wpf.dll,Microsoft.Web.WebView2.Core.xml
       - name: Simpan paket percobaan
         uses: actions/upload-artifact@v4
         with:

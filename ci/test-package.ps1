@@ -27,7 +27,8 @@
 # demi huruf) X.Y.Z-test.N.M < X.Y.Z-trial.N.M < X.Y.Z, jadi paket percobaan berada DI ATAS semua paket uji
 # berlabel "test" (dari run mana pun) dan tetap DI BAWAH rilis X.Y.Z sungguhan:
 #   .\ci\test-package.ps1 -Label trial -WithoutGithubPath -PackTitle "GamaPOS" `
-#       -ExtraProjects src/PosWindow/PosWindow.vbproj -MustContain GamaPOS.exe,Microsoft.Web.WebView2.Core.dll
+#       -ExtraProjects src/PosWindow/PosWindow.vbproj -MustContain GamaPOS.exe,Microsoft.Web.WebView2.Core.dll `
+#       -MustNotContain WebView2Loader.dll
 #
 # Pakai (Windows, dari mana saja; vpk sudah terpasang lewat ci\install-vpk.ps1):
 #   .\ci\test-package.ps1
@@ -41,7 +42,9 @@ param(
     # Tanpa paket ketiga (0.0.1-<label>.N.0, jalur GitHub Releases).
     [switch]$WithoutGithubPath,
     # Berkas (jalur relatif di dalam paket, pemisah "/") yang WAJIB ada di publish\ dan di paket penuh.
-    [string[]]$MustContain = @()
+    [string[]]$MustContain = @(),
+    # Berkas yang TIDAK boleh ada di publish\ maupun di paket penuh.
+    [string[]]$MustNotContain = @()
 )
 $ErrorActionPreference = "Stop"
 
@@ -124,6 +127,11 @@ function New-TestPackage([string]$PackVersion, [string]$OutputDir, [bool]$Stamp)
         if (-not (Test-Path (Join-Path $root ("publish\" + $relative.Replace('/', '\'))))) { throw "publish\ tidak memuat $relative" }
         $inPackage = @($names | Where-Object { $_ -ceq "lib/app/$relative" })
         if ($inPackage.Count -ne 1) { throw "Paket $($full[0].Name) tidak memuat lib/app/$relative" }
+    }
+    foreach ($unwanted in $MustNotContain) {
+        $relative = $unwanted.Replace('\', '/')
+        if ($published -ccontains $relative) { throw "publish\ memuat $relative, yang tidak boleh ada" }
+        if (@($names | Where-Object { $_ -ceq "lib/app/$relative" }).Count -ne 0) { throw "Paket $($full[0].Name) memuat lib/app/$relative, yang tidak boleh ada" }
     }
     $appFiles = @($names | Where-Object { $_ -like 'lib/app/*' -and -not $_.EndsWith('/') })
     Write-Host "Berkas program di paket ($($appFiles.Count)): $(($appFiles | ForEach-Object { $_.Substring(8) } | Sort-Object) -join ', ')"

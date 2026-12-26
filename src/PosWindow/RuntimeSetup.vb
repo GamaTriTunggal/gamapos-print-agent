@@ -35,6 +35,37 @@ Friend Module RuntimeSetup
     Private Const MaxBootstrapperBytes As Long = 20L * 1024L * 1024L
     Private Const InstallTimeoutMs As Integer = 15 * 60 * 1000
 
+    ' Pustaka pemuat WebView2 (WebView2Loader.dll) dimuat LEBIH DULU dari folder exe sendiri, dengan jalur
+    ' penuh. Microsoft.Web.WebView2.Core.dll mencarinya di runtimes\win-<arsitektur>\native\ dan, bila
+    ' tidak ada, memintanya ke Windows tanpa jalur — Windows lalu mencari di PATH, dan pustaka bernama sama
+    ' milik program lain bisa termuat (terlihat di run CI 51944435982). Sesudah dimuat dari sini, permintaan
+    ' berikutnya atas nama itu memakai yang sudah termuat. False = pustakanya tidak ada di paket: jendela
+    ' berhenti dengan pesan, tidak meneruskan dengan pustaka dari tempat lain.
+    Friend Function LoadOwnLoader() As Boolean
+        Try
+            Dim arch As String
+            Select Case RuntimeInformation.ProcessArchitecture
+                Case Architecture.X64 : arch = "win-x64"
+                Case Architecture.X86 : arch = "win-x86"
+                Case Architecture.Arm64 : arch = "win-arm64"
+                Case Else : Return False
+            End Select
+            Dim loader As String = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "runtimes", arch, "native", "WebView2Loader.dll")
+            If Not File.Exists(loader) Then
+                WindowLog.Write("pustaka pemuat WebView2 tidak ada di paket (" & arch & ")")
+                Return False
+            End If
+            If Not NativeMethods.LoadLibraryFromFullPath(loader) Then
+                WindowLog.Write("pustaka pemuat WebView2 tidak bisa dimuat (" & arch & ")")
+                Return False
+            End If
+            Return True
+        Catch ex As Exception
+            WindowLog.WriteError("pustaka pemuat WebView2 tidak bisa dimuat", ex)
+            Return False
+        End Try
+    End Function
+
     ' WebView2 Runtime terpasang? "" = tidak. Galat lain (mis. pustaka pemuat tidak ikut di paket)
     ' dilempar ke pemanggil: itu bukan "belum terpasang".
     Friend Function InstalledRuntimeVersion() As String

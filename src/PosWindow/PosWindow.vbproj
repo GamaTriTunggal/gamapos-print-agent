@@ -12,6 +12,14 @@
     <StartupObject>GamaPos.Window.Program</StartupObject>
     <ApplicationIcon>..\..\gamapos.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- AnyCPU ditulis TERANG. Tanpa ini, di Windows SDK .NET memilih sendiri RID win7-x86 untuk exe
+         .NET Framework yang paketnya membawa pustaka asli (Microsoft.NET.RuntimeIdentifierInference.targets):
+         hasil bangun lalu hanya berisi pemuat WebView2 x86, dan proses 64-bit mencari WebView2Loader.dll
+         lewat PATH (terlihat di run CI 51944435982: yang termuat milik Windows Performance Toolkit).
+         Dengan AnyCPU, paket WebView2 menyalin pemuat x86, x64, dan arm64 ke runtimes\win-*\native\ dan
+         Microsoft.Web.WebView2.Core.dll memilih yang cocok saat berjalan. Hasil bangun Linux dan Windows sama. -->
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
     <LangVersion>latest</LangVersion>
     <OptionStrict>On</OptionStrict>
     <OptionExplicit>On</OptionExplicit>

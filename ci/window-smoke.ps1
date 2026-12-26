@@ -197,11 +197,21 @@ try {
     Start-Sleep -Seconds 8
     Save-Screen "2-jendela-terbuka.png"
     Write-Host "judul sesudah halaman dimuat: '$(Get-Title $window)'"
-    $binFiles = @(Get-ChildItem (Split-Path $exePath) -Recurse -File | ForEach-Object { $_.FullName.Substring((Split-Path $exePath).Length + 1) } | Sort-Object)
+    # Pustaka pemuat WebView2: ketiga arsitektur ada di runtimes\, tidak ada salinan lepas di samping exe,
+    # dan yang BENAR-BENAR dimuat proses jendela adalah milik folder exe (bukan pustaka bernama sama dari PATH).
+    $exeDir = Split-Path $exePath
+    $binFiles = @(Get-ChildItem $exeDir -Recurse -File | ForEach-Object { $_.FullName.Substring($exeDir.Length + 1) } | Sort-Object)
     Write-Host "isi folder exe ($($binFiles.Count)): $($binFiles -join ', ')"
-    $loaded = @(try { $window.Refresh(); $window.Modules | Where-Object { $_.ModuleName -like "WebView2Loader*" } | ForEach-Object { $_.FileName } } catch { })
-    Write-Host "proses jendela $(if ([Environment]::Is64BitOperatingSystem -and -not $window.HasExited) { '(Windows 64-bit)' }); pemuat WebView2 yang dimuat: $($loaded -join ', ')"
-
+    foreach ($arch in "win-x64", "win-x86", "win-arm64") {
+        if ($binFiles -notcontains "runtimes\$arch\native\WebView2Loader.dll") { Fail "pemuat WebView2 $arch tidak ada di hasil bangun" }
+    }
+    if ($binFiles -contains "WebView2Loader.dll") { Fail "ada WebView2Loader.dll lepas di samping exe (hasil bangun bukan AnyCPU)" }
+    $loaded = @()
+    try { $window.Refresh(); $loaded = @($window.Modules | Where-Object { $_.ModuleName -like "WebView2Loader*" } | ForEach-Object { $_.FileName }) }
+    catch { Write-Host "modul proses jendela tidak terbaca: $($_.Exception.Message)" -ForegroundColor Yellow }
+    Write-Host "pemuat WebView2 yang dimuat proses jendela: $($loaded -join ', ')"
+    if ($loaded.Count -eq 1 -and $loaded[0].StartsWith($exeDir, [StringComparison]::OrdinalIgnoreCase)) { Ok "pemuat WebView2 dimuat dari folder exe sendiri" }
+    else { Fail "pemuat WebView2 tidak dimuat dari folder exe sendiri: $($loaded -join ', ')" }
     # ---- 3) Dinyalakan kedua kali: tetap satu jendela ---------------------------------------------
     $second = Start-Window
     if ($second.WaitForExit(20000)) {

@@ -37,6 +37,21 @@ Friend Module NativeMethods
     Friend Function ShowWindow(window As IntPtr, command As Integer) As <MarshalAs(UnmanagedType.Bool)> Boolean
     End Function
 
+    <DllImport("kernel32.dll", CharSet:=CharSet.Unicode, SetLastError:=True, EntryPoint:="LoadLibraryExW")>
+    Private Function LoadLibraryEx(fileName As String, reserved As IntPtr, flags As UInteger) As IntPtr
+    End Function
+
+    Private Const LOAD_WITH_ALTERED_SEARCH_PATH As UInteger = &H8UI
+
+    ' Memuat satu pustaka dari JALUR PENUH (tanpa pencarian di PATH). False bila gagal.
+    Friend Function LoadLibraryFromFullPath(fullPath As String) As Boolean
+        Try
+            Return LoadLibraryEx(fullPath, IntPtr.Zero, LOAD_WITH_ALTERED_SEARCH_PATH) <> IntPtr.Zero
+        Catch
+            Return False
+        End Try
+    End Function
+
     ' Pesan jendela terdaftar: "jendela GamaPOS yang sudah terbuka, tampillah ke depan". Nomornya
     ' diberikan Windows per nama, sama untuk semua proses di sesi pengguna itu. 0 = gagal mendaftar.
     Private _activateMessage As Integer = -1

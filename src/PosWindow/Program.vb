@@ -62,6 +62,12 @@ Module Program
                                If(settings.DevTools, ", alat pengembang", "") &
                                If(settings.SimulateMissingRuntime, ", tiru tanpa WebView2", "") & ")", ""))
 
+            ' Pustaka pemuat WebView2 milik paket ini dimuat dulu, dari jalur penuh (bukan lewat PATH).
+            If Not RuntimeSetup.LoadOwnLoader() Then
+                ShowFatal()
+                Return
+            End If
+
             ' DA-25: periksa WebView2 SEBELUM membuat komponennya.
             If Not RuntimeSetup.EnsureRuntime(settings, start) Then Return
 
