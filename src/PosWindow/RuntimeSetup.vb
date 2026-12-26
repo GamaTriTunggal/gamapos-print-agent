@@ -90,17 +90,19 @@ Friend Module RuntimeSetup
             End If
         End If
         WindowLog.Write(If(simulated, "WebView2 dianggap tidak ada (setelan uji)", "WebView2 Runtime tidak ditemukan"))
-        Using dialog As New RuntimeMissingDialog(start.Url)
+        Using dialog As New RuntimeMissingDialog(start.Url, simulated)
             dialog.ShowDialog()
             Return dialog.RuntimeReady
         End Using
     End Function
 
     ' Unduh pemasang resmi, periksa tanda tangannya, jalankan tanpa hak admin, tunggu selesai.
-    ' True hanya bila pemasang berakhir dengan kode 0 DAN sesudahnya WebView2 Runtime benar-benar
-    ' terbaca. Kode pemasang dicatat ("pemasang WebView2 selesai, kode N"): di mesin uji yang Runtime-nya
-    ' sudah ada (keadaan tanpa WebView2 hanya ditiru), kode itulah buktinya, bukan terbukanya jendela.
-    Friend Async Function InstallAsync() As Task(Of Boolean)
+    ' Hasilnya diputuskan WindowRules.DecideInstallOutcome dari kode keluar pemasang dan dari WebView2
+    ' Runtime yang terbaca sesudahnya. Kode pemasang dicatat ("pemasang WebView2 selesai, kode N"): di
+    ' mesin uji yang Runtime-nya sudah ada (keadaan tanpa WebView2 hanya ditiru, `simulated`), kode
+    ' itulah buktinya, bukan terbukanya jendela; di komputer yang sungguh tanpa WebView2, Runtime yang
+    ' terbaca sesudah pemasang berarti siap walau kode keluarnya bukan nol.
+    Friend Async Function InstallAsync(simulated As Boolean) As Task(Of RuntimeInstallOutcome)
         Dim folder As String = Path.Combine(Path.GetTempPath(), "GamaPOS-WebView2-" & Guid.NewGuid().ToString("N"))
         Try
             Directory.CreateDirectory(folder)
@@ -108,22 +110,25 @@ Friend Module RuntimeSetup
             Await Task.Run(Sub() Download(target))
             If Not IsSignedByMicrosoft(target) Then
                 WindowLog.Write("pemasang WebView2 ditolak: tanda tangan bukan Microsoft")
-                Return False
+                Return RuntimeInstallOutcome.Failed
             End If
             WindowLog.Write("pemasang WebView2 dijalankan")
             Dim exitCode As Integer = Await Task.Run(Function() RunInstaller(target))
             WindowLog.Write("pemasang WebView2 selesai, kode " & exitCode.ToString())
-            If exitCode <> 0 Then Return False
             Dim version As String = InstalledRuntimeVersion()
             WindowLog.Write("WebView2 Runtime sesudah pemasang: " & If(version = "", "tidak terbaca", version))
-            Return version <> ""
+            Dim outcome As RuntimeInstallOutcome = WindowRules.DecideInstallOutcome(exitCode, version <> "", simulated)
+            If outcome = RuntimeInstallOutcome.StillRunning Then WindowLog.Write("pemasang WebView2 masih berjalan sesudah batas tunggu")
+            Return outcome
         Catch ex As Exception
             WindowLog.WriteError("pemasangan WebView2 gagal", ex)
-            Return False
+            Return RuntimeInstallOutcome.Failed
         Finally
             Try
                 Directory.Delete(folder, True)
             Catch
+                ' Pemasang yang masih berjalan memegang berkasnya. Tanpa jalur di catatan.
+                WindowLog.Write("folder unduhan pemasang WebView2 tidak terhapus")
             End Try
         End Try
     End Function
@@ -160,13 +165,14 @@ Friend Module RuntimeSetup
         ' Tanpa "runas": proses ini tidak ber-hak admin, jadi pemasangannya per pengguna.
         ' "/silent /install" = satu-satunya baris perintah di dokumen Microsoft; pemasang tidak
         ' menampilkan jendelanya sendiri, pesan "Memasang WebView2…" milik jendela ini yang terlihat.
-        ' -1 = pemasang tidak menyala, -2 = belum selesai dalam batas waktu; keduanya dianggap gagal.
+        ' Dua kode buatan jendela: pemasang tidak menyala, dan pemasang belum selesai dalam batas
+        ' waktu (masih berjalan). Artinya diputuskan WindowRules.DecideInstallOutcome.
         Dim info As New ProcessStartInfo(target, "/silent /install") With {
             .UseShellExecute = False,
             .WorkingDirectory = Path.GetDirectoryName(target)}
         Using installer As Process = Process.Start(info)
-            If installer Is Nothing Then Return -1
-            If Not installer.WaitForExit(InstallTimeoutMs) Then Return -2
+            If installer Is Nothing Then Return WindowRules.InstallerNotStartedCode
+            If Not installer.WaitForExit(InstallTimeoutMs) Then Return WindowRules.InstallerTimedOutCode
             Return installer.ExitCode
         End Using
     End Function
@@ -250,14 +256,17 @@ Friend NotInheritable Class RuntimeMissingDialog
     Inherits ChoiceDialog
 
     Private ReadOnly _browserAddress As String
+    ' Keadaan tanpa WebView2 hanya ditiru setelan uji (WindowRules.DecideInstallOutcome).
+    Private ReadOnly _simulated As Boolean
     Private _installing As Boolean = False
 
     Friend Property RuntimeReady As Boolean = False
 
-    Friend Sub New(startAddress As String)
+    Friend Sub New(startAddress As String, simulated As Boolean)
         MyBase.New("GamaPOS butuh Microsoft Edge WebView2 untuk tampil di jendela ini.",
                    "Pasang WebView2", "Buka di browser")
         _browserAddress = startAddress
+        _simulated = simulated
     End Sub
 
     Protected Overrides Async Sub OnPrimaryClick(sender As Object, e As EventArgs)
@@ -266,18 +275,25 @@ Friend NotInheritable Class RuntimeMissingDialog
         PrimaryButton.Enabled = False
         SecondaryButton.Enabled = False
         MessageLabel.Text = "Memasang WebView2…"
-        Dim installed As Boolean = False
+        Dim outcome As RuntimeInstallOutcome = RuntimeInstallOutcome.Failed
         Try
-            installed = Await RuntimeSetup.InstallAsync()
+            outcome = Await RuntimeSetup.InstallAsync(_simulated)
         Catch ex As Exception
             WindowLog.WriteError("pemasangan WebView2 gagal", ex)
         End Try
         _installing = False
         If IsDisposed Then Return
-        If installed Then
+        If outcome = RuntimeInstallOutcome.Ready Then
             RuntimeReady = True
             DialogResult = DialogResult.Yes
             Close()
+            Return
+        End If
+        If outcome = RuntimeInstallOutcome.StillRunning Then
+            ' Pemasang pertama masih berjalan: tombol pasang tetap mati supaya pemasang kedua tidak
+            ' berjalan bersamaan. Pesan boleh ditutup; GamaPOS dibuka lagi dari ikonnya nanti.
+            MessageLabel.Text = "WebView2 masih dipasang. Buka GamaPOS di browser dulu."
+            SecondaryButton.Enabled = True
             Return
         End If
         MessageLabel.Text = "WebView2 belum terpasang. Coba lagi, atau buka GamaPOS di browser."

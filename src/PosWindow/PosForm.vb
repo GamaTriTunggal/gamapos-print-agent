@@ -52,6 +52,10 @@ Friend NotInheritable Class PosForm
     ' Percobaan ulang otomatis membuat komponen yang sudah dipakai sejak komponen terakhir berhasil.
     Private _startRetries As Integer = 0
 
+    ' Pesan "Coba lagi / Tutup" sedang tampil di jendela ini: kabar gagal berikutnya tidak menumpuk
+    ' pesan kedua di atasnya (satu kematian proses browser bisa datang sebagai beberapa kabar).
+    Private _askingRetry As Boolean = False
+
     Friend Sub New(context As WindowContext, startAddress As String, isMain As Boolean)
         _context = context
         _startAddress = startAddress
@@ -99,18 +103,25 @@ Friend NotInheritable Class PosForm
             Dim view As New WebView2() With {.Dock = DockStyle.Fill}
             _view = view
             Controls.Add(view)
+            ' Setelan uji `fail_view_starts` (hanya dari berkas setelan uji): kegagalan buatan, untuk
+            ' membuktikan coba-lagi-sendiri di bawah. Tanpa berkas itu tidak pernah terjadi.
+            If _context.TakeSimulatedStartFailure() Then Throw New InvalidOperationException("simulated view start failure")
             Dim environment As CoreWebView2Environment = Await _context.EnvironmentAsync()
             If IsDisposed OrElse view IsNot _view Then Return
             Await view.EnsureCoreWebView2Async(environment)
             If IsDisposed OrElse view IsNot _view Then Return
             _environment = environment
             Configure(view.CoreWebView2)
+            view.CoreWebView2.Navigate(address)
+            ' "Siap" dan jatah coba-lagi baru dipulihkan SESUDAH halaman diminta: bila Navigate yang
+            ' gagal, percobaan ulang di bawah tetap berjalan (dulu batal diam-diam karena _ready sudah
+            ' True, dan jendela kosong tanpa pesan) dan jatahnya tetap berkurang sampai pengguna ditanya.
             _ready = True
             _startRetries = 0
-            view.CoreWebView2.Navigate(address)
             FocusView()
         Catch ex As Exception
             WindowLog.WriteError("komponen WebView2 tidak bisa disiapkan", ex)
+            _ready = False
             failed = True
         Finally
             _starting = False
@@ -388,11 +399,16 @@ Friend NotInheritable Class PosForm
     End Sub
 
     Private Sub AskRetry(message As String, address As String)
-        If IsDisposed Then Return
+        If IsDisposed OrElse _askingRetry Then Return
         Dim again As Boolean
-        Using dialog As New ChoiceDialog(message, "Coba lagi", "Tutup")
-            again = (dialog.ShowDialog(Me) = DialogResult.Yes)
-        End Using
+        _askingRetry = True
+        Try
+            Using dialog As New ChoiceDialog(message, "Coba lagi", "Tutup")
+                again = (dialog.ShowDialog(Me) = DialogResult.Yes)
+            End Using
+        Finally
+            _askingRetry = False
+        End Try
         If IsDisposed Then Return
         If again Then
             _recoveries.Clear()

@@ -51,6 +51,29 @@ Friend Module NativeMethods
         End Try
     End Function
 
+    <DllImport("shell32.dll", ExactSpelling:=True)>
+    Private Function GetCurrentProcessExplicitAppUserModelID(<Out> ByRef appId As IntPtr) As Integer
+    End Function
+
+    ' Pengenal taskbar proses ini seperti yang DILAPORKAN Windows (dibaca balik sesudah dipasang).
+    ' "" bila tidak ada pengenal yang terpasang atau tidak terbaca.
+    Friend Function ReadTaskbarAppId() As String
+        Dim pointer As IntPtr = IntPtr.Zero
+        Try
+            If GetCurrentProcessExplicitAppUserModelID(pointer) <> 0 OrElse pointer = IntPtr.Zero Then Return ""
+            Return If(Marshal.PtrToStringUni(pointer), "")
+        Catch
+            Return ""
+        Finally
+            If pointer <> IntPtr.Zero Then
+                Try
+                    Marshal.FreeCoTaskMem(pointer)
+                Catch
+                End Try
+            End If
+        End Try
+    End Function
+
     <DllImport("kernel32.dll", CharSet:=CharSet.Unicode, SetLastError:=True, EntryPoint:="LoadLibraryExW")>
     Private Function LoadLibraryEx(fileName As String, reserved As IntPtr, flags As UInteger) As IntPtr
     End Function

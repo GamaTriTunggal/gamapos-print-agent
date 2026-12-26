@@ -26,6 +26,25 @@ Module Program
     Private Const InstanceMutexName As String = "GamaPOS_Window_SingleInstance"
     Private _instanceMutex As Mutex = Nothing
 
+    ' Kunci "satu proses jendela" dilepas begitu jendela TERAKHIR tertutup (WindowContext.OnWindowClosed),
+    ' bukan saat proses berakhir. Proses yang sedang berakhir masih hidup sesaat (komponen WebView2
+    ' dibereskan); ikon yang diklik pada saat itu dulu hilang: proses baru melihat kuncinya masih
+    ' dipegang, mengirim "tampil ke depan" ke proses yang sudah tidak punya jendela, lalu keluar.
+    ' Dipanggil di thread yang mengambil kuncinya (thread jendela).
+    Friend Sub ReleaseInstanceLock()
+        Dim held As Mutex = _instanceMutex
+        _instanceMutex = Nothing
+        If held Is Nothing Then Return
+        Try
+            held.ReleaseMutex()
+        Catch
+        End Try
+        Try
+            held.Dispose()
+        Catch
+        End Try
+    End Sub
+
     Friend Function AppVersion() As String
         Try
             Dim v As Version = Reflection.Assembly.GetExecutingAssembly().GetName().Version
@@ -65,8 +84,18 @@ Module Program
                             If(settings.Present, "; setelan uji ada (alamat: " & start.OverrideResult.ToString() &
                                If(settings.LocalNetworkChecks, ", pemeriksaan jaringan lokal", "") &
                                If(settings.DevTools, ", alat pengembang", "") &
-                               If(settings.SimulateMissingRuntime, ", tiru tanpa WebView2", "") & ")", ""))
-            If taskbarResult <> 0 Then WindowLog.Write("pengenal taskbar tidak terpasang, kode 0x" & taskbarResult.ToString("X8"))
+                               If(settings.SimulateMissingRuntime, ", tiru tanpa WebView2", "") &
+                               If(settings.FailViewStarts > 0, ", tiru gagal membuat komponen " & settings.FailViewStarts.ToString() & " kali", "") & ")", ""))
+            ' Satu baris di TIAP nyala. "terpasang" hanya ditulis bila Windows melaporkan balik pengenal
+            ' yang sama (dibaca sesudah dipasang), supaya smoke CI bisa menuntut baris itu: tanpa
+            ' pemanggilan di awal Main, baris ini tidak ada.
+            Dim taskbarId As String = NativeMethods.ReadTaskbarAppId()
+            If taskbarResult = 0 AndAlso taskbarId = WindowRules.TaskbarAppId Then
+                WindowLog.Write("pengenal taskbar terpasang: " & taskbarId)
+            Else
+                WindowLog.Write("pengenal taskbar tidak terpasang, kode 0x" & taskbarResult.ToString("X8") &
+                                If(taskbarResult = 0, If(taskbarId = "", " (tidak terbaca balik)", " (terbaca balik berbeda)"), ""))
+            End If
 
             ' Pustaka pemuat WebView2 milik paket ini dimuat dulu, dari jalur penuh (bukan lewat PATH).
             If Not RuntimeSetup.LoadOwnLoader() Then

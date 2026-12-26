@@ -21,10 +21,13 @@ Friend NotInheritable Class WindowContext
     ' Pesan "tampil ke depan" disiarkan ke semua jendela; tiap jendela proses ini menerimanya.
     ' Satu klik ikon ditangani sekali saja.
     Private ReadOnly _sinceActivation As New Stopwatch()
+    ' Setelan uji `fail_view_starts`: sisa pembuatan komponen yang masih digagalkan dengan sengaja.
+    Private _simulatedStartFailuresLeft As Integer = 0
 
     Friend Sub New(settings As WindowTestSettings, start As WindowStart)
         _settings = settings
         _start = start
+        If settings IsNot Nothing Then _simulatedStartFailuresLeft = settings.FailViewStarts
         OpenWindow(start.Url, True)
     End Sub
 
@@ -65,6 +68,14 @@ Friend NotInheritable Class WindowContext
         If _environmentTask.Status = TaskStatus.RanToCompletion AndAlso _environmentTask.Result Is used Then _environmentTask = Nothing
     End Sub
 
+    ' Setelan uji `fail_view_starts`: True = pembuatan komponen yang ini digagalkan dengan sengaja.
+    ' Tanpa berkas setelan uji hitungannya nol dan jawabannya selalu False.
+    Friend Function TakeSimulatedStartFailure() As Boolean
+        If _simulatedStartFailuresLeft <= 0 Then Return False
+        _simulatedStartFailuresLeft -= 1
+        Return True
+    End Function
+
     ' Komponen gagal disiapkan dan pengguna memilih "Coba lagi": lingkungan dibuat dari awal.
     Friend Sub ResetEnvironment()
         _environmentTask = Nothing
@@ -92,7 +103,13 @@ Friend NotInheritable Class WindowContext
     Friend Sub OnWindowClosed(form As PosForm)
         _forms.Remove(form)
         If _lastActive Is form Then _lastActive = If(_forms.Count > 0, _forms(_forms.Count - 1), Nothing)
-        If _forms.Count = 0 Then ExitThread()
+        If _forms.Count = 0 Then
+            ' Jendela terakhir tertutup: kunci "satu proses jendela" dilepas SEBELUM proses ini mulai
+            ' berakhir, supaya ikon yang diklik selagi proses ini masih membereskan diri membuka
+            ' jendela baru (Program.ReleaseInstanceLock).
+            Program.ReleaseInstanceLock()
+            ExitThread()
+        End If
     End Sub
 
     ' Ikon diklik lagi selagi jendela terbuka: jendela yang terakhir dipakai tampil ke depan.

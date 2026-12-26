@@ -32,8 +32,9 @@ Module WindowRulesTests
         CheckTitle()
         CheckCartQuestion()
         CheckRecovery()
+        CheckInstallOutcome()
         Console.WriteLine("Window rules (DA-10/15/16/17/22/23) on " & RuntimeInformation.FrameworkDescription &
-                          ": address lock, trial fence (production host is not a window page, not a start address, never the primary host), title shows the shown page's host, new-tab links, loopback permission for the primary host only, test settings, staging-only default, user agent token, taskbar id, cart question and process recovery passed (no window, no WebView2).")
+                          ": address lock, trial fence (production host is not a window page, not a start address, never the primary host), title shows the shown page's host, new-tab links, loopback permission for the primary host only, test settings, staging-only default, user agent token, taskbar id, cart question, process recovery and WebView2 installer outcome passed (no window, no WebView2).")
     End Sub
 
     Private Sub Fail(message As String)
@@ -235,9 +236,10 @@ Module WindowRulesTests
     Private Sub CheckTestSettings()
         Dim missing As WindowTestSettings = ParseTestSettings(Nothing)
         If missing.Present OrElse missing.StartUrl <> "" OrElse missing.SimulateMissingRuntime OrElse
-           missing.LocalNetworkChecks OrElse missing.DevTools Then Fail("Tanpa berkas setelan uji harus semua bawaan.")
+           missing.LocalNetworkChecks OrElse missing.DevTools OrElse missing.FailViewStarts <> 0 Then Fail("Tanpa berkas setelan uji harus semua bawaan.")
         Dim empty As WindowTestSettings = ParseTestSettings("")
-        If Not empty.Present OrElse empty.StartUrl <> "" OrElse empty.SimulateMissingRuntime OrElse empty.LocalNetworkChecks OrElse empty.DevTools Then
+        If Not empty.Present OrElse empty.StartUrl <> "" OrElse empty.SimulateMissingRuntime OrElse empty.LocalNetworkChecks OrElse empty.DevTools OrElse
+           empty.FailViewStarts <> 0 Then
             Fail("Berkas setelan uji kosong salah dibaca.")
         End If
         Dim text As String = ChrW(&HFEFF) & "# setelan uji" & vbCrLf &
@@ -251,9 +253,31 @@ Module WindowRulesTests
             "=tanpa nama" & vbCrLf
         Dim parsed As WindowTestSettings = ParseTestSettings(text)
         If Not parsed.Present OrElse parsed.StartUrl <> "https://staging.gamapos.id/pos/cashier" OrElse
-           Not parsed.SimulateMissingRuntime OrElse Not parsed.LocalNetworkChecks OrElse Not parsed.DevTools Then
+           Not parsed.SimulateMissingRuntime OrElse Not parsed.LocalNetworkChecks OrElse Not parsed.DevTools OrElse
+           parsed.FailViewStarts <> 0 Then
             Fail("Berkas setelan uji salah dibaca.")
         End If
+        ' fail_view_starts: hanya bilangan bulat 1 sampai 10 yang ditulis dengan angka; selain itu
+        ' tidak berlaku (0), supaya salah ketik tidak membuat jendela gagal dibuka terus-menerus.
+        If MaxSimulatedStartFailures <> 10 Then Fail("Batas kegagalan buatan berubah.")
+        For Each scenario In {
+            (Line:="fail_view_starts=2", Expected:=2), (Line:="FAIL_VIEW_STARTS = 4 ", Expected:=4),
+            (Line:="fail_view_starts=1", Expected:=1), (Line:="fail_view_starts=10", Expected:=10),
+            (Line:="fail_view_starts=007", Expected:=7), (Line:="fail_view_starts=0", Expected:=0),
+            (Line:="fail_view_starts=11", Expected:=0), (Line:="fail_view_starts=9999", Expected:=0),
+            (Line:="fail_view_starts=99999999999", Expected:=0), (Line:="fail_view_starts=-1", Expected:=0),
+            (Line:="fail_view_starts=+2", Expected:=0), (Line:="fail_view_starts=2.0", Expected:=0),
+            (Line:="fail_view_starts=dua", Expected:=0), (Line:="fail_view_starts=ya", Expected:=0),
+            (Line:="fail_view_starts=", Expected:=0), (Line:="fail_view_starts=2 3", Expected:=0),
+            (Line:="#fail_view_starts=2", Expected:=0), (Line:="fail_view_start=2", Expected:=0)}
+            Dim counted As WindowTestSettings = ParseTestSettings(scenario.Line)
+            If counted.FailViewStarts <> scenario.Expected Then
+                Fail("Setelan uji '" & scenario.Line & "' terbaca " & counted.FailViewStarts.ToString() & ", seharusnya " & scenario.Expected.ToString())
+            End If
+            If counted.SimulateMissingRuntime OrElse counted.LocalNetworkChecks OrElse counted.DevTools OrElse counted.StartUrl <> "" Then
+                Fail("Setelan fail_view_starts mengubah setelan lain: " & scenario.Line)
+            End If
+        Next
         Dim off As WindowTestSettings = ParseTestSettings("simulate_missing_webview2=0" & vbLf & "local_network_checks=tidak" & vbLf &
                                                           "devtools=" & vbLf & "#devtools=1" & vbLf & "start_url=")
         If off.SimulateMissingRuntime OrElse off.LocalNetworkChecks OrElse off.DevTools OrElse off.StartUrl <> "" Then
@@ -417,6 +441,37 @@ Module WindowRulesTests
             If ShouldAskPageAboutCart(address, Staging) Then Fail("Halaman di luar host utama ditanyai: " & address)
         Next
         If ShouldAskPageAboutCart("https://staging.gamapos.id/", "") OrElse ShouldAskPageAboutCart(Nothing, Staging) Then Fail("Tanpa host utama / alamat tidak boleh bertanya.")
+    End Sub
+
+    ' Hasil pemasang resmi WebView2 (DA-25): di komputer yang sungguh tanpa WebView2 yang menentukan
+    ' adalah Runtime yang terbaca sesudah pemasang; bila keadaan itu hanya ditiru, kode keluar 0; dan
+    ' pemasang yang masih berjalan sesudah batas tunggu tidak menyalakan tombol pasang lagi.
+    Private Sub CheckInstallOutcome()
+        If InstallerNotStartedCode <> -1 OrElse InstallerTimedOutCode <> -2 Then Fail("Kode buatan pemasang berubah.")
+        For Each scenario In {
+            (Code:=0, Found:=True, Simulated:=False, Expected:=RuntimeInstallOutcome.Ready),
+            (Code:=0, Found:=True, Simulated:=True, Expected:=RuntimeInstallOutcome.Ready),
+            (Code:=0, Found:=False, Simulated:=False, Expected:=RuntimeInstallOutcome.Failed),
+            (Code:=0, Found:=False, Simulated:=True, Expected:=RuntimeInstallOutcome.Failed),
+            (Code:=1, Found:=True, Simulated:=False, Expected:=RuntimeInstallOutcome.Ready),
+            (Code:=-2147219187, Found:=True, Simulated:=False, Expected:=RuntimeInstallOutcome.Ready),
+            (Code:=1, Found:=True, Simulated:=True, Expected:=RuntimeInstallOutcome.Failed),
+            (Code:=-2147219187, Found:=True, Simulated:=True, Expected:=RuntimeInstallOutcome.Failed),
+            (Code:=1, Found:=False, Simulated:=False, Expected:=RuntimeInstallOutcome.Failed),
+            (Code:=1, Found:=False, Simulated:=True, Expected:=RuntimeInstallOutcome.Failed),
+            (Code:=InstallerNotStartedCode, Found:=False, Simulated:=False, Expected:=RuntimeInstallOutcome.Failed),
+            (Code:=InstallerNotStartedCode, Found:=True, Simulated:=True, Expected:=RuntimeInstallOutcome.Failed),
+            (Code:=InstallerNotStartedCode, Found:=True, Simulated:=False, Expected:=RuntimeInstallOutcome.Ready),
+            (Code:=InstallerTimedOutCode, Found:=False, Simulated:=False, Expected:=RuntimeInstallOutcome.StillRunning),
+            (Code:=InstallerTimedOutCode, Found:=False, Simulated:=True, Expected:=RuntimeInstallOutcome.StillRunning),
+            (Code:=InstallerTimedOutCode, Found:=True, Simulated:=True, Expected:=RuntimeInstallOutcome.StillRunning),
+            (Code:=InstallerTimedOutCode, Found:=True, Simulated:=False, Expected:=RuntimeInstallOutcome.Ready)}
+            Dim actual As RuntimeInstallOutcome = DecideInstallOutcome(scenario.Code, scenario.Found, scenario.Simulated)
+            If actual <> scenario.Expected Then
+                Fail("Hasil pemasang WebView2 (kode " & scenario.Code.ToString() & ", terbaca " & scenario.Found.ToString() &
+                     ", ditiru " & scenario.Simulated.ToString() & "): " & actual.ToString() & ", seharusnya " & scenario.Expected.ToString())
+            End If
+        Next
     End Sub
 
     Private Sub CheckRecovery()

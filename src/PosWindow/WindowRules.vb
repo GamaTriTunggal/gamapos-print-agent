@@ -53,6 +53,13 @@ Friend Enum RecoveryAction
     GiveUp          ' terlalu sering dalam waktu singkat: berhenti memulihkan sendiri, tanya pengguna
 End Enum
 
+' Hasil menjalankan pemasang resmi WebView2 dari pesan "komputer ini belum punya WebView2" (DA-25).
+Friend Enum RuntimeInstallOutcome
+    Ready           ' WebView2 siap: jendela boleh dibuat
+    Failed          ' tidak terpasang: pesan dua tombol tampil lagi dan tombol pasang boleh ditekan lagi
+    StillRunning    ' pemasang belum selesai dalam batas waktu dan masih berjalan: tombol pasang tidak dinyalakan lagi
+End Enum
+
 ' Setelan UJI jendela (berkas `window-test-settings.txt`). Tanpa berkas itu semua bernilai bawaan.
 Friend NotInheritable Class WindowTestSettings
     ' True bila berkas setelan uji ada (walau kosong): judul jendela menandainya.
@@ -61,6 +68,8 @@ Friend NotInheritable Class WindowTestSettings
     Friend Property SimulateMissingRuntime As Boolean
     Friend Property LocalNetworkChecks As Boolean
     Friend Property DevTools As Boolean
+    ' Sekian pembuatan komponen WebView2 PERTAMA di proses itu digagalkan dengan sengaja (0 = tidak ada).
+    Friend Property FailViewStarts As Integer
 End Class
 
 ' Alamat awal yang berlaku sesudah setelan uji diperiksa.
@@ -124,6 +133,14 @@ Friend Module WindowRules
     ' sebelum pengguna ditanya. Terlihat di run CI 51949717092: tepat sesudah pemasang resmi WebView2
     ' selesai (kode 0, Runtime naik 158 → 159) pembuatan komponen pertama gagal seketika (0x80004004).
     Friend Const MaxStartRetries As Integer = 3
+
+    ' Setelan uji `fail_view_starts`: paling banyak sekian pembuatan komponen yang digagalkan.
+    Friend Const MaxSimulatedStartFailures As Integer = 10
+
+    ' Kode keluar buatan jendela untuk pemasang WebView2 (bukan kode dari pemasangnya): pemasang tidak
+    ' menyala, dan pemasang belum selesai dalam batas waktu (masih berjalan).
+    Friend Const InstallerNotStartedCode As Integer = -1
+    Friend Const InstallerTimedOutCode As Integer = -2
 
     ' Jeda sebelum percobaan ulang ke-`attempt` (1, 2, 3 → 1, 2, 4 detik). 0 = tidak dicoba lagi.
     Friend Function StartRetryDelayMs(attempt As Integer) As Integer
@@ -331,11 +348,41 @@ Friend Module WindowRules
         Return PermissionAnswer.Allow
     End Function
 
+    ' ---------------------------------------------------------------- komputer tanpa WebView2 (DA-25)
+
+    ' Hasil pemasang resmi WebView2. `runtimeFound` = WebView2 Runtime terbaca SESUDAH pemasang berakhir
+    ' (atau sesudah batas tunggunya lewat).
+    '   - Komputer yang sungguh tanpa WebView2: yang menentukan adalah Runtime yang terbaca, apa pun kode
+    '     keluar pemasangnya (kode bukan nol dengan Runtime terbaca tetap berarti jendela bisa dibuat).
+    '   - Keadaan tanpa WebView2 yang hanya DITIRU (setelan uji): Runtime selalu terbaca, jadi buktinya
+    '     kode keluar 0.
+    '   - Tidak siap dan pemasang masih berjalan (batas tunggu lewat): tombol pasang tidak dinyalakan
+    '     lagi, supaya pemasang kedua tidak berjalan bersamaan dengan yang pertama.
+    Friend Function DecideInstallOutcome(exitCode As Integer, runtimeFound As Boolean, simulatedMissing As Boolean) As RuntimeInstallOutcome
+        If runtimeFound AndAlso (exitCode = 0 OrElse Not simulatedMissing) Then Return RuntimeInstallOutcome.Ready
+        If exitCode = InstallerTimedOutCode Then Return RuntimeInstallOutcome.StillRunning
+        Return RuntimeInstallOutcome.Failed
+    End Function
+
     ' ---------------------------------------------------------------- setelan uji
 
     Private Function IsTruthy(value As String) As Boolean
         Dim v As String = If(value, "").Trim().ToLowerInvariant()
         Return v = "1" OrElse v = "true" OrElse v = "yes" OrElse v = "ya"
+    End Function
+
+    ' Bilangan bulat 0 sampai `max` yang ditulis dengan angka saja; selain itu (kosong, huruf, tanda,
+    ' lebih dari `max`) = 0, yaitu setelannya tidak berlaku.
+    Private Function ParseCount(value As String, max As Integer) As Integer
+        Dim v As String = If(value, "").Trim()
+        If v.Length = 0 OrElse v.Length > 4 Then Return 0
+        Dim total As Integer = 0
+        For Each c As Char In v
+            If c < "0"c OrElse c > "9"c Then Return 0
+            total = total * 10 + (AscW(c) - AscW("0"c))
+        Next
+        If total > max Then Return 0
+        Return total
     End Function
 
     ' Isi berkas setelan uji: baris "nama=nilai"; baris kosong dan baris berawalan "#" dilewati; nama
@@ -345,6 +392,8 @@ Friend Module WindowRules
     '   simulate_missing_webview2=1                  tiru komputer tanpa WebView2 (DA-25)
     '   local_network_checks=1                       nyalakan pemeriksaan jaringan lokal WebView2 (DA-15)
     '   devtools=1                                   alat pengembang, untuk memeriksa halaman saat uji
+    '   fail_view_starts=2                           gagalkan sekian pembuatan komponen WebView2 pertama
+    '                                                (1 sampai 10), untuk menguji coba-lagi-sendiri
     Friend Function ParseTestSettings(text As String) As WindowTestSettings
         Dim settings As New WindowTestSettings()
         If text Is Nothing Then Return settings
@@ -361,6 +410,7 @@ Friend Module WindowRules
                 Case "simulate_missing_webview2" : settings.SimulateMissingRuntime = IsTruthy(value)
                 Case "local_network_checks" : settings.LocalNetworkChecks = IsTruthy(value)
                 Case "devtools" : settings.DevTools = IsTruthy(value)
+                Case "fail_view_starts" : settings.FailViewStarts = ParseCount(value, MaxSimulatedStartFailures)
             End Select
         Next
         Return settings
