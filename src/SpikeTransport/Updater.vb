@@ -66,6 +66,7 @@ Module Updater
     Private _managerFailed As Boolean = False
     Private _isPrimaryInstance As Boolean = False
     Private _restartedByUpdater As Boolean = False
+    Private _launchedWindowAtStartup As Boolean = False
     Private _downloading As Boolean = False
     Private _lastLoggedDecision As String = ""
     Private _lastScanError As String = ""
@@ -113,6 +114,15 @@ Module Updater
     ' sampai ke sini, jadi tidak pernah memasang.
     Friend Sub MarkPrimaryInstance()
         _isPrimaryInstance = True
+    End Sub
+
+    ' DA-11: proses ini sendiri baru saja menyalakan jendela GamaPOS (ikon diklik selagi agen mati).
+    ' Jendela itu program dari folder pemasangan yang hidup lama, bukan peluncur Velopack yang segera
+    ' keluar: bacaan ulang daftar proses saat agen baru menyala (StartupLauncherGraceMs) tidak akan
+    ' mengubah jawaban "program lain berjalan" dan hanya menunda agen siap mencetak, jadi dilewati.
+    ' Tanpa exe jendela di paket tanda ini tidak pernah dipasang.
+    Friend Sub MarkWindowLaunchedAtStartup()
+        _launchedWindowAtStartup = True
     End Sub
 
     ' Dipanggil kait OnRestarted Velopack: proses ini dinyalakan Update.exe sesudah memasang
@@ -305,7 +315,8 @@ Module Updater
             decision = GatherAndDecide(trigger, pending IsNot Nothing, others)
             If trigger = UpdateApplyTrigger.Startup Then
                 Dim waitedMs As Integer = 0
-                While decision = UpdateApplyDecision.OtherProcessRunning AndAlso waitedMs < StartupLauncherGraceMs
+                While decision = UpdateApplyDecision.OtherProcessRunning AndAlso Not _launchedWindowAtStartup AndAlso
+                      waitedMs < StartupLauncherGraceMs
                     Thread.Sleep(StartupLauncherPollMs)
                     waitedMs += StartupLauncherPollMs
                     ' Bacaan ulang yang gagal sesudah program lain terlihat = masih menunggu, bukan

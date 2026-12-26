@@ -162,7 +162,10 @@ Module Program
         ' sampai jendela ditutup (DA-21), bukan terpasang pada klik ikon itu dan menutup jendelanya.
         If windowInstalled Then
             Console.WriteLine(DateTime.Now.ToString("HH:mm:ss") & " Window: " & windowDecision.ToString())
-            If WindowLaunchGate.ShouldOpenWindow(windowDecision) Then WindowLauncher.Launch()
+            ' Jendela yang baru dinyalakan proses ini pasti terlihat sebagai program lain dari folder
+            ' pemasangan: syarat pasang tidak perlu membaca ulang daftar proses selama 3 detik (bacaan
+            ' ulang itu untuk peluncur Velopack yang segera keluar) sebelum agen siap mencetak.
+            If WindowLaunchGate.ShouldOpenWindow(windowDecision) AndAlso WindowLauncher.Launch() Then Updater.MarkWindowLaunchedAtStartup()
         End If
 
         ' DA-04 (c): agen pertama baru menyala dan belum melayani apa pun → paket yang sudah terunduh
