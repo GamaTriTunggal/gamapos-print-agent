@@ -48,13 +48,26 @@ jobs:
           $off = @(Select-String -Path src/SpikeTransport/Program.vb -Pattern 'SetAutoApplyOnStartup\(False\)' |
                    Where-Object { $_.Line.TrimStart() -notmatch "^'" })
           if ($off.Count -ne 1) { throw "SetAutoApplyOnStartup(False) harus ada tepat sekali di Program.vb" }
-          # DA-11: agen yang baru menyalakan jendela GamaPOS tidak memasang pada nyala itu. Keputusannya fungsi murni
-          # yang teruji (UpdateGate.DecideUpdateApply); yang dijaga di sini SAMBUNGANNYA, yang tidak terjangkau uji itu:
-          # tanda dipasang tepat sekali (sesudah jendela berhasil dinyalakan) dan diteruskan sebagai fakta syarat pasang.
-          $marked = @(Select-String -Path src/SpikeTransport/Program.vb -Pattern 'WindowLauncher\.Launch\(\) Then Updater\.MarkWindowLaunchedAtStartup\(\)' |
-                      Where-Object { $_.Line.TrimStart() -notmatch "^'" })
-          $passed = @(Select-String -Path src/SpikeTransport/Updater.vb -Pattern '^\s*\.WindowOpenedAtStartup = _launchedWindowAtStartup,\s*$')
-          if ($marked.Count -ne 1 -or $passed.Count -ne 1) { throw "tanda 'agen baru menyalakan jendela' harus dipasang tepat sekali di Program.vb dan diteruskan ke syarat pasang di Updater.vb (UpdateApplyFacts.WindowOpenedAtStartup)" }
+          # DA-11: agen yang baru menyalakan jendela GamaPOS tidak memasang pada nyala itu. Keputusannya
+          # (UpdateGate.DecideUpdateApply) DAN sambungannya — jendela dinyalakan hanya bila keputusannya "buka",
+          # sebelum pintu pasang ditanya, dan hasilnya sampai ke fakta syarat pasang — kini satu fungsi yang
+          # dijalankan uji dengan I/O tiruan (UpdateApplyRequest.RunPrimaryStartup; UpdateGateTests.CheckPrimaryStartupSequence,
+          # langkah "Gerbang schema" dan "Syarat pasang ... .NET Framework 4.8" di bawah). Permintaan pasang saat
+          # menyala hanya bisa dibuat fungsi itu (pembuatnya Private), jadi Program.Main tidak bisa bertanya ke
+          # pintu pasang di luar urutannya: itu dijaga kompilator, bukan pola teks.
+          # Yang TIDAK terjangkau uji mana pun di CI (agen di sini tidak dipasang lewat Velopack, dan Updater.vb
+          # tidak bisa dibangun tanpa Velopack) dan karena itu masih dijaga pencocokan teks, menggantikan dua pola
+          # lama: kedua UJUNG sambungan memakai fungsi yang teruji itu. (1) Program.Main memanggilnya tepat sekali,
+          # dengan penyala jendela dan pintu pasang yang sungguhan; (2) pintu pasang membuat faktanya dari
+          # permintaan (NewFacts) dan tidak menulis pemicu atau tanda jendela sendiri. Bukti berjalannya di mesin
+          # uji Windows (DA-21).
+          $startup = @(Select-String -Path src/SpikeTransport/Program.vb -Pattern '^\s*UpdateApplyRequest\.RunPrimaryStartup\(windowDecision, AddressOf WindowLauncher\.Launch, AddressOf Updater\.TryApplyWhenSafe\)\s*$')
+          $anyStartup = @(Select-String -Path src/SpikeTransport/Program.vb -Pattern 'RunPrimaryStartup' | Where-Object { $_.Line.TrimStart() -notmatch "^'" })
+          if ($startup.Count -ne 1 -or $anyStartup.Count -ne 1) { throw "Program.vb harus memanggil UpdateApplyRequest.RunPrimaryStartup(windowDecision, AddressOf WindowLauncher.Launch, AddressOf Updater.TryApplyWhenSafe) tepat sekali (urutan nyala agen pertama, DA-11)" }
+          $facts = @(Select-String -Path src/SpikeTransport/Updater.vb -Pattern '^\s*Dim facts As UpdateApplyFacts = request\.NewFacts\(\)\s*$')
+          $ownFacts = @(Select-String -Path src/SpikeTransport/Updater.vb -Pattern 'New UpdateApplyFacts|\.WindowOpenedAtStartup\s*=|\.Trigger\s*=' |
+                        Where-Object { $_.Line.TrimStart() -notmatch "^'" })
+          if ($facts.Count -ne 1 -or $ownFacts.Count -ne 0) { $ownFacts | ForEach-Object { Write-Host $_ }; throw "Updater.vb harus membuat fakta syarat pasang dari request.NewFacts() dan tidak menulis pemicu atau tanda jendela sendiri (DA-11)" }
       # Versi Velopack di vbproj menentukan pustaka di dalam agen DAN alat pembuat paket (ci/install-vpk.ps1):
       # menaikkannya mengganti Setup.exe dan Update.exe di semua toko. Karena itu harus cocok dengan versi yang
       # dicatat disetujui di jurnal rilis; menaikkannya = ubah vbproj dan baris jurnal itu, dengan alasannya.

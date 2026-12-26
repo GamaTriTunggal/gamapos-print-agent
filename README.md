@@ -182,6 +182,7 @@ Exe berjalan dari folder berversi Velopack (`%LOCALAPPDATA%\GamaPrintAgent\curre
 |---|---|
 | `%LOCALAPPDATA%\GamaPrintAgent\printers.json` | peta peran → nama printer Windows (per PC; `GET /printers` menampilkan nama persis, `POST /printers/config` atau halaman Pengaturan → Printer di web menyimpannya). Peran tak dipetakan → printer default Windows. Contoh: `printers.example.json` |
 | `…\GamaPrintAgent\logs\agent-YYYYMMDD.log` | log harian (14 hari), termasuk galat cetak |
+| `…\GamaPrintAgent\logs\agent-launch-YYYYMMDD.log` | hanya ada bila ikon GamaPOS diklik selagi agen sudah hidup dan jendela **tidak bisa dinyalakan**: satu baris per kejadian (jam, jenis galat, kode; tanpa jalur berkas). Agen kedua tidak bisa menulis ke log harian, yang dipegang agen pertama. Ikut dibuang sesudah 14 hari |
 | `…\GamaPrintAgent\setup\` · `…\catalog\` | cache paket golden · katalog terakhir-berhasil |
 | `…\GamaPrintAgent\jobs\` · `debug.flag` · `default-printer-restore.txt` | body job (hanya saat debug) · sakelar debug · penanda pemulihan printer default |
 | `%APPDATA%\GamaPrintAgent\device-id` | GUID perangkat (dibuat sekali, dilaporkan `/health`; bertahan lintas uninstall) |
@@ -199,7 +200,10 @@ mengunduh dan memasang dipisah:
   `…\GamaPrintAgent\packages\`; tidak ada pemasangan di langkah ini.
 - **Pasang** hanya lewat satu pintu, `Updater.TryApplyWhenSafe`, yang ditanyakan saat agen pertama baru menyala dan tiap
   menit sesudahnya. Syaratnya satu fungsi murni, `UpdateGate.DecideUpdateApply`, diuji di `ci/SchemaGateTests` (.NET 8)
-  dan `ci/UpdateGateNet48Tests` (.NET Framework 4.8, runtime agen). Pembaruan terpasang hanya bila SEMUA baris ini benar:
+  dan `ci/UpdateGateNet48Tests` (.NET Framework 4.8, runtime agen). Pertanyaan saat menyala hanya bisa dibuat
+  `UpdateApplyRequest.RunPrimaryStartup`, yang lebih dulu menyalakan jendela GamaPOS (bila keputusannya "buka") lalu
+  membawa hasilnya ke pintu pasang; urutan itu diuji di kedua proyek uji yang sama dengan penyala jendela dan pintu
+  pasang tiruan. Pembaruan terpasang hanya bila SEMUA baris ini benar:
 
   | Syarat | Dibaca dari |
   |---|---|
@@ -211,7 +215,7 @@ mengunduh dan memasang dipisah:
   | Tidak sedang memeriksa/mengunduh | bendera di `Updater` (unduhan juga menulis ulang `Update.exe`) |
   | Pasang Otomatis driver tidak berjalan | `PrinterSetup.IsRunning()` |
   | Agen menganggur 10 menit (tanpa cetak / Pasang Otomatis) | hanya pemeriksaan berkala; saat baru menyala tidak menunggu. Diukur dengan penghitung waktu tetap (`Stopwatch`), bukan jam dinding: mengubah jam Windows tidak mengubah hitungan. Komputer yang baru bangun dari tidur (detak pemeriksaan terlambat 3 menit atau lebih): detak itu tidak memasang, dan jarak detak itu dikurangkan dari lama menganggur (`UpdateGate.ShiftActivityTimestamp`) — waktu menyala sebelum tidur tetap terhitung, waktu tidur tidak. Tidur yang lebih pendek dari 3 menit tidak dikenali dan terhitung menganggur |
-  | Saat baru menyala: proses ini tidak baru menyalakan jendela GamaPOS (DA-11) | tanda yang dipasang `Program.Main` begitu `GamaPOS.exe` berhasil dinyalakan (ikon diklik selagi agen mati), diteruskan sebagai fakta `UpdateApplyFacts.WindowOpenedAtStartup`. Agen itu tidak memasang pada nyala tersebut, **apa pun isi daftar proses** — juga bila daftarnya tidak terbaca, yang saat baru menyala berarti "pasang" (baris terakhir tabel ini) dan dulu membuat Velopack menutup jendela yang baru dibuka. Daftar proses tidak dibaca dan agen tidak menunggu 3 detik sebelum siap cetak. Hanya berlaku saat baru menyala: sesudahnya pemeriksaan berkala memutuskan dari daftar proses (jendela ditutup + agen menganggur 10 menit = pasang), dan nyala tanpa jendela (nyala otomatis Windows `--autostart`) tetap memasang saat menyala. Paket tanpa `GamaPOS.exe`: tanda ini tidak pernah dipasang, perilakunya sama persis dengan sebelumnya |
+  | Saat baru menyala: proses ini tidak baru menyalakan jendela GamaPOS (DA-11) | hasil menyalakan `GamaPOS.exe` (ikon diklik selagi agen mati), dibawa `UpdateApplyRequest.RunPrimaryStartup` dari penyala jendela ke fakta `UpdateApplyFacts.WindowOpenedAtStartup`; `Program.Main` dan `Updater` tidak menulis tanda itu sendiri. Agen itu tidak memasang pada nyala tersebut, **apa pun isi daftar proses** — juga bila daftarnya tidak terbaca, yang saat baru menyala berarti "pasang" (baris terakhir tabel ini) dan dulu membuat Velopack menutup jendela yang baru dibuka. Daftar proses tidak dibaca dan agen tidak menunggu 3 detik sebelum siap cetak. Hanya berlaku saat baru menyala: sesudahnya pemeriksaan berkala memutuskan dari daftar proses (jendela ditutup + agen menganggur 10 menit = pasang), dan nyala tanpa jendela (nyala otomatis Windows `--autostart`) tetap memasang saat menyala. Paket tanpa `GamaPOS.exe`: jendela tidak pernah dinyalakan, tanda ini selalu "tidak", perilakunya sama persis dengan sebelumnya |
   | Tidak ada program LAIN yang hidup dari folder pemasangan | daftar proses Windows (`InstallFolderProcesses.ScanFolder`): jalur exe tiap proses dibandingkan dengan folder pemasangan; agen sendiri dikecualikan lewat nomor prosesnya; folder pemasangan diseragamkan dulu ke bentuk jalur daftar proses (`UpdateGate.AlignInstallFolder`) supaya agen selalu mengenali dirinya. Daftar hanya dibaca bila semua syarat lain sudah terpenuhi (`UpdateGate.NeedsProcessScan`), bukan tiap menit. Saat baru menyala diperiksa ulang paling lama 3 detik selama jawabannya masih "ada program lain" (`UpdateGate.ShouldRecheckAtStartup`): peluncur Velopack (ikon → `Update.exe start`) masih hidup sesaat. Bacaan ulang yang gagal sesudah program lain terlihat dihitung "masih menunggu", bukan "aman" (`UpdateGate.StartupRecheckDecision`) |
   | Daftar proses terbaca | pemeriksaan berkala: tidak terbaca (atau agen tidak mengenali dirinya di daftar) = tidak memasang. **Saat baru menyala** daftar yang tidak terbaca TIDAK menahan pemasangan selama tidak ada program lain yang terlihat — sama dengan agen 1.5.1 saat menyala — kecuali proses itu baru menyalakan jendela GamaPOS (baris di atas). Alasannya: pasang otomatis bawaan Velopack sudah dimatikan, jadi komputer yang daftar prosesnya selalu gagal dibaca akan berhenti memperbarui diri selamanya dan hanya tertolong `Setup.exe` |
 
@@ -292,7 +296,9 @@ Nyala pertama sesudah installer (kait `OnFirstRun`) membuka jendela. Aturannya s
 berubah**: jendela tidak dibuka dan catatan nyala otomatis ditulis tanpa tanda, persis seperti sebelumnya. Jendela
 dinyalakan sebelum syarat pasang ditanyakan, dan agen yang berhasil menyalakannya tidak memasang pembaruan pada nyala
 itu (§Pembaruan diri, baris "tidak baru menyalakan jendela GamaPOS"): paket yang sudah terunduh menunggu sampai jendela
-ditutup dan agen menganggur 10 menit, atau sampai nyala tanpa jendela berikutnya (masuk Windows).
+ditutup dan agen menganggur 10 menit, atau sampai nyala tanpa jendela berikutnya (masuk Windows). Jendela yang tidak
+bisa dinyalakan dicatat: oleh agen pertama di log harian (`Window: tidak bisa dinyalakan: …`), oleh agen kedua — ikon
+diklik selagi agen sudah hidup — di `logs\agent-launch-YYYYMMDD.log`.
 
 **Setelan uji** — berkas `%LOCALAPPDATA%\GamaPrintAgent\window-test-settings.txt`, dibaca sekali saat jendela dinyalakan,
 satu `nama=nilai` per baris (`#` = komentar). Selama berkas itu ada, dan selalu di jendela percobaan, judul jendela
@@ -345,8 +351,15 @@ sungguhan, yang kelak menggantikannya dengan sendirinya. Di Windows:
 ## CI
 
 `.github/workflows/ci.yml` (windows-latest, tiap push/PR): grep larangan uninstall driver (aturan mutlak 2) dan satu pintu
-pasang pembaruan (termasuk sambungan tanda "baru menyalakan jendela" ke syarat pasang, DA-11) → `dotnet build` Release → `ci/SchemaGateTests` (.NET 8) → `ci/UpdateGateNet48Tests` (syarat pasang
-pembaruan di .NET Framework 4.8, runtime agen) → `ci/smoke.ps1`: jalankan exe sebagai proses latar, tunggu `:9111`, periksa bentuk `/health` (versi = `<Version>`),
+pasang pembaruan → `dotnet build` Release → `ci/SchemaGateTests` (.NET 8) → `ci/UpdateGateNet48Tests` (syarat pasang
+pembaruan di .NET Framework 4.8, runtime agen). Sambungan "agen yang baru menyalakan jendela tidak memasang pada nyala
+itu" (DA-11) diuji di kedua proyek itu sebagai fungsi biasa (`UpdateApplyRequest.RunPrimaryStartup` dengan penyala
+jendela dan pintu pasang tiruan: jendela hanya dinyalakan bila keputusannya "buka", sebelum pintu pasang ditanya, dan
+hasilnya sampai ke fakta syarat pasang). Yang tersisa sebagai pencocokan teks hanya kedua ujung sambungan itu, yang
+tidak terjangkau uji di CI (agen di CI tidak dipasang lewat Velopack, dan `Updater.vb` tidak bisa dibangun tanpanya):
+`Program.Main` memanggil fungsi itu tepat sekali dengan penyala jendela dan pintu pasang sungguhan, dan `Updater`
+membuat fakta syarat pasang dari permintaannya (`NewFacts`) tanpa menulis pemicu atau tanda jendela sendiri. Bukti
+berjalannya di mesin uji (DA-21). → `ci/smoke.ps1`: jalankan exe sebagai proses latar, tunggu `:9111`, periksa bentuk `/health` (versi = `<Version>`),
 `/printers`, `/setup/status`, `/print/test`, katalog uji (sah/diubah/rusak), lalu putar 17 fixture ke `POST /print` dengan
 `printers.json` yang memetakan semua peran ke printer virtual "Generic / Text Only" berport berkas (tanpa dialog); 1.2.0
 menambah: `waiting_printer`/`WAITING_CABLE` + `/setup/cancel` (resep uji `TEST-LABEL`), auto-map dua tahap conflict/applied

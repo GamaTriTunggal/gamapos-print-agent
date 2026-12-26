@@ -30,12 +30,13 @@ Module UpdateGateTests
         CheckIdleClock()
         CheckResumeIdle()
         CheckStartupRecheck()
+        CheckPrimaryStartupSequence()
         CheckErrorText()
         CheckPathInsideFolder()
         CheckInstallFolderScan()
         CheckAlignInstallFolder()
         CheckUpdateUrl()
-        Console.WriteLine("Update gate (DA-04/DA-08) on " & RuntimeInformation.FrameworkDescription & ": apply decision over every fact combination, reasons, no apply on the start that opened the window, failed-apply hold, attempted-version argument, idle clock, sleep excluded from idle, startup recheck, path-free error text, install-folder scan and loopback-only update URL passed (not a Windows update run).")
+        Console.WriteLine("Update gate (DA-04/DA-08) on " & RuntimeInformation.FrameworkDescription & ": apply decision over every fact combination, reasons, no apply on the start that opened the window, primary start sequence (window first, its result carried to the apply gate), failed-apply hold, attempted-version argument, idle clock, sleep excluded from idle, startup recheck, path-free error text, install-folder scan and loopback-only update URL passed (not a Windows update run).")
         CheckLiveProcessScan()
     End Sub
 
@@ -713,6 +714,99 @@ Module UpdateGateTests
         End If
         If Not ShouldRecheckAtStartup(first.Trigger, DecideUpdateApply(first), 0, grace) Then
             Throw New InvalidOperationException("Peluncur yang masih hidup saat menyala tidak ditunggu.")
+        End If
+    End Sub
+
+    ' DA-11, SAMBUNGAN dari "jendela dinyalakan" ke syarat pasang (UpdateApplyRequest.RunPrimaryStartup):
+    ' yang dijalankan di sini adalah fungsi yang sama yang dipanggil Program.Main, dengan penyala jendela
+    ' dan pintu pasang tiruan. Pintu pasang tiruan menjawab seperti Updater: fakta dari
+    ' UpdateApplyRequest.NewFacts, sisanya "paket menunggu, agen pertama, daftar proses tidak terbaca",
+    ' lalu DecideUpdateApply. Yang dikunci:
+    '   - jendela dinyalakan HANYA bila keputusannya "buka", dan SEBELUM pintu pasang ditanya;
+    '   - tandanya True hanya bila jendela benar-benar berhasil dinyalakan, dan sampai ke faktanya;
+    '   - pintu pasang ditanya tepat sekali, dengan pemicu Startup, apa pun keputusan jendelanya.
+    Private Sub CheckPrimaryStartupSequence()
+        Dim total As Integer = 0
+        Dim held As Integer = 0
+        For Each windowDecision As WindowLaunchDecision In [Enum].GetValues(GetType(WindowLaunchDecision))
+            For Each launchWorks In {True, False}
+                Dim calls As New List(Of String)()
+                Dim seen As UpdateApplyRequest = Nothing
+                Dim seenFacts As UpdateApplyFacts = Nothing
+                Dim launch As Func(Of Boolean) =
+                    Function()
+                        calls.Add("launch")
+                        Return launchWorks
+                    End Function
+                Dim apply As Func(Of UpdateApplyRequest, UpdateApplyDecision) =
+                    Function(request)
+                        calls.Add("apply")
+                        seen = request
+                        seenFacts = request.NewFacts()
+                        seenFacts.IsPrimaryInstance = True
+                        seenFacts.HasPendingUpdate = True
+                        seenFacts.IdleTime = TimeSpan.Zero
+                        ' Keadaan temuan: daftar proses tidak terbaca, nol program terlihat.
+                        If NeedsProcessScan(seenFacts) Then
+                            calls.Add("scan")
+                            seenFacts = seenFacts.WithScan(False, 0)
+                        End If
+                        Return DecideUpdateApply(seenFacts)
+                    End Function
+
+                Dim name As String = windowDecision.ToString() & ", jendela " & If(launchWorks, "menyala", "gagal menyala")
+                Dim answer As UpdateApplyDecision = UpdateApplyRequest.RunPrimaryStartup(windowDecision, launch, apply)
+
+                Dim shouldOpen As Boolean = (windowDecision = WindowLaunchDecision.OpenIconClick OrElse windowDecision = WindowLaunchDecision.OpenFirstRun)
+                Dim opened As Boolean = shouldOpen AndAlso launchWorks
+                ' Urutan: jendela dulu (hanya bila "buka"), lalu pintu pasang; daftar proses hanya
+                ' dibaca bila jendela TIDAK baru dinyalakan.
+                Dim expectedCalls As New List(Of String)()
+                If shouldOpen Then expectedCalls.Add("launch")
+                expectedCalls.Add("apply")
+                If Not opened Then expectedCalls.Add("scan")
+                If String.Join(",", calls) <> String.Join(",", expectedCalls) Then
+                    Throw New InvalidOperationException("Urutan nyala agen pertama salah (" & name & "): " & String.Join(",", calls) &
+                                                        ", seharusnya " & String.Join(",", expectedCalls))
+                End If
+                If seen Is Nothing OrElse seen.Trigger <> UpdateApplyTrigger.Startup OrElse seenFacts.Trigger <> UpdateApplyTrigger.Startup Then
+                    Throw New InvalidOperationException("Pintu pasang saat menyala tidak ditanya dengan pemicu Startup (" & name & ").")
+                End If
+                If seen.WindowOpenedAtStartup <> opened OrElse seenFacts.WindowOpenedAtStartup <> opened Then
+                    Throw New InvalidOperationException("Tanda 'baru menyalakan jendela' salah (" & name & "): permintaan " &
+                                                        seen.WindowOpenedAtStartup & ", fakta " & seenFacts.WindowOpenedAtStartup & ", seharusnya " & opened)
+                End If
+                ' Jendela baru dinyalakan → tidak memasang. Selain itu (nyala otomatis Windows, nyala
+                ' ulang, paket tanpa jendela, jendela gagal dinyalakan) → memasang seperti sebelum DA-11.
+                Dim expectedAnswer As UpdateApplyDecision = If(opened, UpdateApplyDecision.WindowOpenedAtStartup, UpdateApplyDecision.Apply)
+                If answer <> expectedAnswer Then
+                    Throw New InvalidOperationException("Jawaban syarat pasang saat menyala salah (" & name & "): " & answer.ToString() &
+                                                        ", seharusnya " & expectedAnswer.ToString())
+                End If
+                total += 1
+                If opened Then held += 1
+            Next
+        Next
+        ' 7 keputusan jendela x 2 hasil menyalakan; yang menahan pemasangan hanya dua keputusan "buka"
+        ' dengan jendela yang berhasil dinyalakan.
+        If total <> 14 OrElse held <> 2 Then
+            Throw New InvalidOperationException("Jumlah kombinasi urutan nyala berubah: " & total & " / " & held)
+        End If
+
+        ' Permintaan berkala: pemicu Periodic, tanda jendela tidak pernah ada; dan tiap NewFacts fakta
+        ' baru (mengubah satu tidak mengubah permintaan atau fakta berikutnya).
+        Dim periodic As UpdateApplyFacts = UpdateApplyRequest.Periodic.NewFacts()
+        If UpdateApplyRequest.Periodic.Trigger <> UpdateApplyTrigger.Periodic OrElse UpdateApplyRequest.Periodic.WindowOpenedAtStartup OrElse
+           periodic.Trigger <> UpdateApplyTrigger.Periodic OrElse periodic.WindowOpenedAtStartup OrElse
+           Not periodic.ProcessScanOk OrElse periodic.OtherProcessCount <> 0 OrElse
+           periodic.IsPrimaryInstance OrElse periodic.HasPendingUpdate Then
+            Throw New InvalidOperationException("Fakta awal permintaan berkala salah.")
+        End If
+        periodic.WindowOpenedAtStartup = True
+        periodic.Trigger = UpdateApplyTrigger.Startup
+        Dim again As UpdateApplyFacts = UpdateApplyRequest.Periodic.NewFacts()
+        If again Is periodic OrElse again.WindowOpenedAtStartup OrElse again.Trigger <> UpdateApplyTrigger.Periodic Then
+            Throw New InvalidOperationException("NewFacts membagi satu objek fakta antar pertanyaan.")
         End If
     End Sub
 

@@ -66,6 +66,65 @@ Friend NotInheritable Class UpdateApplyFacts
     End Function
 End Class
 
+' Satu pertanyaan "boleh memasang sekarang?" kepada pintu pasang (Updater.TryApplyWhenSafe): kapan
+' ditanyakan, dan — untuk nyala agen pertama — apakah proses ini baru saja menyalakan jendela GamaPOS.
+'
+' DA-11: agen yang baru menyalakan jendela tidak memasang pada nyala itu. Supaya sambungan "jendela
+' dinyalakan → fakta syarat pasang" tidak bergantung pada urutan baris di Program.Main, permintaan
+' saat menyala HANYA bisa dibuat RunPrimaryStartup (pembuatnya Private): fungsi itu yang menyalakan
+' jendela lebih dulu, mencatat hasilnya, baru bertanya ke pintu pasang. Pintu pasang membuat faktanya
+' lewat NewFacts, jadi pemicu dan tanda jendela tidak pernah ditulis di luar berkas ini. Urutan dan
+' keempat keputusannya diuji dengan I/O tiruan (UpdateGateTests.CheckPrimaryStartupSequence).
+Friend NotInheritable Class UpdateApplyRequest
+    Private ReadOnly _trigger As UpdateApplyTrigger
+    Private ReadOnly _windowOpenedAtStartup As Boolean
+
+    Private Sub New(trigger As UpdateApplyTrigger, windowOpenedAtStartup As Boolean)
+        _trigger = trigger
+        _windowOpenedAtStartup = windowOpenedAtStartup
+    End Sub
+
+    ' Pemeriksaan tiap menit selama agen hidup. Tanda jendela tidak berlaku di sini.
+    Friend Shared ReadOnly Periodic As New UpdateApplyRequest(UpdateApplyTrigger.Periodic, False)
+
+    Friend ReadOnly Property Trigger As UpdateApplyTrigger
+        Get
+            Return _trigger
+        End Get
+    End Property
+
+    ' Proses ini sendiri menyalakan jendela GamaPOS pada nyala ini (hanya mungkin True saat Startup).
+    Friend ReadOnly Property WindowOpenedAtStartup As Boolean
+        Get
+            Return _windowOpenedAtStartup
+        End Get
+    End Property
+
+    ' Fakta baru untuk pertanyaan ini: pemicu dan tanda jendela sudah terisi, daftar proses dianggap
+    ' "terbaca dan kosong" sampai dibaca (WithScan). Fakta lain diisi pemanggil (Updater.GatherAndDecide).
+    Friend Function NewFacts() As UpdateApplyFacts
+        Return New UpdateApplyFacts With {
+            .Trigger = _trigger,
+            .WindowOpenedAtStartup = _windowOpenedAtStartup,
+            .ProcessScanOk = True,
+            .OtherProcessCount = 0}
+    End Function
+
+    ' Nyala agen pertama, dalam urutan yang tidak boleh berubah:
+    '   1. jendela GamaPOS dinyalakan HANYA bila keputusannya "buka" (WindowLaunchGate.ShouldOpenWindow);
+    '   2. hasilnya (berhasil dinyalakan atau tidak) menjadi tanda pada permintaan;
+    '   3. BARU pintu pasang ditanya, dengan permintaan itu.
+    ' Dibalik (pasang dulu) = paket menunggu terpasang pada klik ikon dan jendelanya tidak pernah terbuka;
+    ' tanda yang tidak diteruskan = Velopack menutup jendela yang baru dibuka; tanda tanpa jendela = nyala
+    ' otomatis Windows ikut berhenti memasang. `launchWindow` = WindowLauncher.Launch, `applyWhenSafe` =
+    ' Updater.TryApplyWhenSafe; di uji keduanya tiruan.
+    Friend Shared Function RunPrimaryStartup(windowDecision As WindowLaunchDecision, launchWindow As Func(Of Boolean),
+                                             applyWhenSafe As Func(Of UpdateApplyRequest, UpdateApplyDecision)) As UpdateApplyDecision
+        Dim opened As Boolean = WindowLaunchGate.ShouldOpenWindow(windowDecision) AndAlso launchWindow()
+        Return applyWhenSafe(New UpdateApplyRequest(UpdateApplyTrigger.Startup, opened))
+    End Function
+End Class
+
 ' Satu proses yang hidup: nomor proses + jalur exe-nya.
 Friend NotInheritable Class RunningProcess
     Friend Property ProcessId As Integer

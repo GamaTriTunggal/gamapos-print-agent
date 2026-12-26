@@ -66,7 +66,6 @@ Module Updater
     Private _managerFailed As Boolean = False
     Private _isPrimaryInstance As Boolean = False
     Private _restartedByUpdater As Boolean = False
-    Private _launchedWindowAtStartup As Boolean = False
     Private _downloading As Boolean = False
     Private _lastLoggedDecision As String = ""
     Private _lastScanError As String = ""
@@ -114,16 +113,6 @@ Module Updater
     ' sampai ke sini, jadi tidak pernah memasang.
     Friend Sub MarkPrimaryInstance()
         _isPrimaryInstance = True
-    End Sub
-
-    ' DA-11: proses ini sendiri baru saja menyalakan jendela GamaPOS (ikon diklik selagi agen mati).
-    ' Tanda ini menjadi fakta syarat pasang (UpdateApplyFacts.WindowOpenedAtStartup): pada nyala ini
-    ' pembaruan tidak dipasang, daftar proses tidak dibaca, dan agen tidak menunggu 3 detik sebelum
-    ' siap mencetak. Sesudahnya pemeriksaan berkala yang memutuskan dari daftar proses. Seluruh
-    ' aturannya di UpdateGate.DecideUpdateApply. Tanpa exe jendela di paket tanda ini tidak pernah
-    ' dipasang.
-    Friend Sub MarkWindowLaunchedAtStartup()
-        _launchedWindowAtStartup = True
     End Sub
 
     ' Dipanggil kait OnRestarted Velopack: proses ini dinyalakan Update.exe sesudah memasang
@@ -294,9 +283,18 @@ Module Updater
 
     ' SATU-SATUNYA pintu pasang (DA-04). Mengumpulkan fakta, bertanya ke UpdateGate, dan hanya
     ' bila jawabannya Apply menyerahkan ke Velopack — proses ini lalu berakhir di dalam panggilan.
-    Friend Function TryApplyWhenSafe(trigger As UpdateApplyTrigger) As UpdateApplyDecision
+    '
+    ' `request` = kapan ditanyakan. Pemeriksaan berkala memakai UpdateApplyRequest.Periodic. Permintaan
+    ' saat menyala hanya bisa dibuat UpdateApplyRequest.RunPrimaryStartup, yang lebih dulu menyalakan
+    ' jendela GamaPOS dan membawa hasilnya di permintaan itu (DA-11): agen yang baru menyalakan jendela
+    ' tidak memasang pada nyala itu, tidak membaca daftar proses, dan tidak menunggu 3 detik sebelum
+    ' siap mencetak. Pemicu dan tanda jendela tidak ditulis di berkas ini (UpdateApplyRequest.NewFacts).
+    Friend Function TryApplyWhenSafe(request As UpdateApplyRequest) As UpdateApplyDecision
         Dim decision As UpdateApplyDecision = UpdateApplyDecision.NoPendingUpdate
         Try
+            ' Tanpa permintaan = pemeriksaan berkala (syaratnya lebih ketat daripada saat menyala).
+            If request Is Nothing Then request = UpdateApplyRequest.Periodic
+            Dim trigger As UpdateApplyTrigger = request.Trigger
             ' Agen kedua tidak menyentuh Velopack sama sekali.
             Dim mgr As UpdateManager = If(_isPrimaryInstance, Manager(), Nothing)
 
@@ -313,7 +311,7 @@ Module Updater
             NoteFailedApply(FailedApplyVersion(trigger, _restartedByUpdater, _attemptedVersion, installed, _pendingVersion), installed)
 
             Dim others As New List(Of RunningProcess)()
-            decision = GatherAndDecide(trigger, pending IsNot Nothing, others)
+            decision = GatherAndDecide(request, pending IsNot Nothing, others)
             If trigger = UpdateApplyTrigger.Startup Then
                 Dim waitedMs As Integer = 0
                 While ShouldRecheckAtStartup(trigger, decision, waitedMs, StartupLauncherGraceMs)
@@ -323,7 +321,7 @@ Module Updater
                     ' "pasang" (UpdateGate.StartupRecheckDecision); daftar nama untuk log tetap dari
                     ' bacaan terakhir yang berhasil.
                     Dim seen As New List(Of RunningProcess)()
-                    decision = StartupRecheckDecision(GatherAndDecide(trigger, True, seen), _lastScanOk)
+                    decision = StartupRecheckDecision(GatherAndDecide(request, True, seen), _lastScanOk)
                     If _lastScanOk Then others = seen
                 End While
             End If
@@ -385,21 +383,18 @@ Module Updater
 
     ' Fakta saat ini → keputusan. Daftar proses Windows hanya dibaca bila semua syarat lain sudah
     ' terpenuhi (UpdateGate.NeedsProcessScan), bukan tiap menit selama ada paket terunduh.
-    Private Function GatherAndDecide(trigger As UpdateApplyTrigger, hasPending As Boolean,
+    Private Function GatherAndDecide(request As UpdateApplyRequest, hasPending As Boolean,
                                      ByRef others As List(Of RunningProcess)) As UpdateApplyDecision
-        Dim facts As New UpdateApplyFacts With {
-            .Trigger = trigger,
-            .IsPrimaryInstance = _isPrimaryInstance,
-            .HasPendingUpdate = hasPending,
-            .RestartedByUpdater = _restartedByUpdater,
-            .LastApplyFailed = IsHeldVersion(_failedApplyVersion, _pendingVersion),
-            .WithdrawnBySource = IsHeldVersion(_withdrawnVersion, _pendingVersion),
-            .DownloadInProgress = _downloading,
-            .SetupRunning = PrinterSetup.IsRunning(),
-            .IdleTime = Program.IdleTime(),
-            .WindowOpenedAtStartup = _launchedWindowAtStartup,
-            .ProcessScanOk = True,
-            .OtherProcessCount = 0}
+        ' Pemicu dan tanda "baru menyalakan jendela" datang dari permintaannya, tidak ditulis di sini.
+        Dim facts As UpdateApplyFacts = request.NewFacts()
+        facts.IsPrimaryInstance = _isPrimaryInstance
+        facts.HasPendingUpdate = hasPending
+        facts.RestartedByUpdater = _restartedByUpdater
+        facts.LastApplyFailed = IsHeldVersion(_failedApplyVersion, _pendingVersion)
+        facts.WithdrawnBySource = IsHeldVersion(_withdrawnVersion, _pendingVersion)
+        facts.DownloadInProgress = _downloading
+        facts.SetupRunning = PrinterSetup.IsRunning()
+        facts.IdleTime = Program.IdleTime()
         others = New List(Of RunningProcess)()
         _lastScanOk = True
         If Not NeedsProcessScan(facts) Then Return DecideUpdateApply(facts)

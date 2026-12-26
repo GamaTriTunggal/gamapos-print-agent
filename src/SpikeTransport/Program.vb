@@ -149,37 +149,35 @@ Module Program
         Dim createdNew As Boolean = False
         _instanceMutex = New Mutex(True, "GamaPrintAgent_SingleInstance_9111", createdNew)
         If Not createdNew Then
-            ' Sudah ada agen: proses ini tidak pernah memasang pembaruan dan tidak menulis log. Yang
-            ' dikerjakannya hanya membuka jendela bila ia dinyalakan klik ikon (DA-11), lalu keluar.
-            If WindowLaunchGate.ShouldOpenWindow(windowDecision) Then WindowLauncher.Launch()
+            ' Sudah ada agen: proses ini tidak pernah memasang pembaruan dan tidak menulis ke log agen
+            ' (berkasnya dipegang agen pertama). Yang dikerjakannya hanya membuka jendela bila ia
+            ' dinyalakan klik ikon (DA-11), lalu keluar. Bila jendela tidak bisa dinyalakan, satu baris
+            ' ditulis ke berkas tersendiri (WindowLauncher.LaunchFromSecondInstance) supaya ikon yang
+            ' "tidak membuka apa-apa" meninggalkan jejak.
+            If WindowLaunchGate.ShouldOpenWindow(windowDecision) Then WindowLauncher.LaunchFromSecondInstance()
             Return
         End If
 
         AppPaths.SetupLogging()   ' Console.WriteLine → file log (WinExe tak punya jendela console)
+        If windowInstalled Then Console.WriteLine(DateTime.Now.ToString("HH:mm:ss") & " Window: " & windowDecision.ToString())
 
-        ' DA-11: jendela dinyalakan SEBELUM syarat pasang ditanyakan, dan agen yang berhasil
-        ' menyalakannya TIDAK memasang pembaruan pada nyala ini — paket terunduh menunggu, bukan
-        ' terpasang pada klik ikon itu dan menutup jendelanya (DA-21).
-        If windowInstalled Then
-            Console.WriteLine(DateTime.Now.ToString("HH:mm:ss") & " Window: " & windowDecision.ToString())
-            ' Tanda ini fakta syarat pasang, bukan dugaan atas isi daftar proses: daftar proses bisa
-            ' tidak terbaca, dan saat baru menyala daftar yang tidak terbaca berarti "pasang". Dengan
-            ' tanda ini jawabannya WindowOpenedAtStartup tanpa membaca daftar proses dan tanpa
-            ' menunggu 3 detik (UpdateGate.DecideUpdateApply, UpdateGate.ShouldRecheckAtStartup).
-            ' Pemasangannya menyusul lewat pemeriksaan berkala (jendela ditutup + agen menganggur)
-            ' atau pada nyala tanpa jendela berikutnya (nyala otomatis Windows).
-            If WindowLaunchGate.ShouldOpenWindow(windowDecision) AndAlso WindowLauncher.Launch() Then Updater.MarkWindowLaunchedAtStartup()
-        End If
-
-        ' DA-04 (c): agen pertama baru menyala dan belum melayani apa pun → paket yang sudah terunduh
-        ' dipasang SEKARANG bila syaratnya terpenuhi (tanpa menunggu 10 menit). Bila memasang, proses
-        ' berakhir di dalam panggilan ini dan Velopack menyalakan versi baru.
         Updater.MarkPrimaryInstance()
         ' Satu-satunya argumen baris perintah yang dibaca agen: versi yang dititipkan proses sebelumnya
         ' saat menyerahkan pemasangan ke Velopack ("--update-attempted=<versi>"). Dibaca sesudah kunci
         ' agen tunggal, jadi agen kedua dan agen yang dinyalakan tanpa argumen berperilaku seperti dulu.
         Updater.NoteCommandLine(Environment.GetCommandLineArgs())
-        Updater.TryApplyWhenSafe(UpdateApplyTrigger.Startup)
+
+        ' DA-11 + DA-04 (c), SATU panggilan dengan urutan yang teruji (UpdateApplyRequest.RunPrimaryStartup,
+        ' ci/SchemaGateTests): jendela dinyalakan lebih dulu bila keputusannya "buka"; hasilnya dibawa
+        ' sebagai fakta syarat pasang; baru sesudah itu pintu pasang ditanya. Agen yang berhasil menyalakan
+        ' jendela TIDAK memasang pada nyala ini (jawabannya WindowOpenedAtStartup, tanpa membaca daftar
+        ' proses dan tanpa menunggu 3 detik) — paket terunduh menunggu, bukan terpasang pada klik ikon itu
+        ' dan menutup jendelanya (DA-21). Tanpa jendela (nyala otomatis Windows, paket tanpa jendela): agen
+        ' pertama yang baru menyala memasang paket terunduh SEKARANG bila syaratnya terpenuhi, tanpa
+        ' menunggu 10 menit; proses lalu berakhir di dalam panggilan ini dan Velopack menyalakan versi baru.
+        ' Jangan memanggil pintu pasang atau menyalakan jendela di luar panggilan ini: permintaan pasang
+        ' saat menyala memang tidak bisa dibuat dari sini.
+        UpdateApplyRequest.RunPrimaryStartup(windowDecision, AddressOf WindowLauncher.Launch, AddressOf Updater.TryApplyWhenSafe)
 
         ' Daftar auto-start (HKCU Run) — agent jalan otomatis tiap login user. Dengan exe jendela di
         ' paket, catatannya diberi tanda --autostart supaya masuk Windows tidak membuka jendela (DA-11).

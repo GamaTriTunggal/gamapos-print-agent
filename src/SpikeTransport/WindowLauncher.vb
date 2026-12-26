@@ -38,12 +38,22 @@ Friend Module WindowLauncher
         End Try
     End Function
 
-    ' Nyalakan exe jendela. Gagal menyalakan tidak boleh menggagalkan agen: hanya dicatat (bila log
-    ' sudah siap) dan dikembalikan False.
+    ' Mengapa Launch terakhir gagal ("" = berhasil atau belum dicoba). Tanpa jalur berkas.
+    Private _lastFailure As String = ""
+
+    ' Nyalakan exe jendela. Gagal menyalakan tidak boleh menggagalkan agen: hanya dicatat dan
+    ' dikembalikan False. Catatannya lewat Console, yang di agen pertama sudah diarahkan ke log agen;
+    ' agen kedua memakai LaunchFromSecondInstance.
     Friend Function Launch() As Boolean
+        _lastFailure = ""
         Try
             Dim exe As String = WindowExePath()
-            If exe = "" OrElse Not File.Exists(exe) Then Return False
+            If exe = "" OrElse Not File.Exists(exe) Then
+                ' Ada saat diperiksa di awal Main, hilang sekarang (mis. folder sedang diganti pembaruan).
+                _lastFailure = "berkas jendela tidak ada"
+                Console.WriteLine(DateTime.Now.ToString("HH:mm:ss") & " Window: tidak bisa dinyalakan: " & _lastFailure)
+                Return False
+            End If
             Dim info As New ProcessStartInfo(exe) With {
                 .UseShellExecute = False,
                 .WorkingDirectory = Path.GetDirectoryName(exe)}
@@ -61,12 +71,33 @@ Friend Module WindowLauncher
         Catch ex As Exception
             Try
                 ' Tanpa jalur berkas: jenis galat + kode saja bila teksnya memuat jalur.
-                Console.WriteLine(DateTime.Now.ToString("HH:mm:ss") & " Window: tidak bisa dinyalakan: " &
-                                  UpdateGate.DescribeError(ex.GetType().Name, ex.HResult, ex.Message))
+                _lastFailure = UpdateGate.DescribeError(ex.GetType().Name, ex.HResult, ex.Message)
+                Console.WriteLine(DateTime.Now.ToString("HH:mm:ss") & " Window: tidak bisa dinyalakan: " & _lastFailure)
             Catch
             End Try
             Return False
         End Try
     End Function
+
+    ' Berkas catatan agen KEDUA: logs\agent-launch-YYYYMMDD.log. Berawalan "agent-" supaya ikut dibuang
+    ' sesudah 14 hari oleh agen pertama (AppPaths.PruneLogs).
+    Private Const SecondInstanceLogPrefix As String = "agent-launch-"
+
+    ' Agen kedua (ikon diklik selagi agen sudah hidup — cara ikon paling sering dipakai) menyalakan
+    ' jendela lalu keluar. Ia tidak punya log: Console-nya tidak diarahkan ke berkas, dan log harian agen
+    ' dipegang agen pertama. Supaya ikon yang tidak membuka jendela (antivirus, berkas terkunci) tetap
+    ' meninggalkan jejak, kegagalannya ditulis satu baris ke berkas tersendiri di folder log yang sama.
+    ' Hanya saat gagal; isinya jam + jenis galat + kode, tanpa jalur berkas.
+    Friend Sub LaunchFromSecondInstance()
+        If Launch() Then Return
+        Try
+            Dim file As String = Path.Combine(AppPaths.LogDir(), SecondInstanceLogPrefix & DateTime.Now.ToString("yyyyMMdd") & ".log")
+            Dim line As String = DateTime.Now.ToString("HH:mm:ss") & " Window: agen kedua tidak bisa menyalakan jendela: " &
+                                 If(_lastFailure = "", "sebab tidak diketahui", _lastFailure) & Environment.NewLine
+            System.IO.File.AppendAllText(file, line, New System.Text.UTF8Encoding(False))
+        Catch
+            ' gagal mencatat tidak boleh mengganggu agen kedua, yang sesudah ini keluar
+        End Try
+    End Sub
 
 End Module
