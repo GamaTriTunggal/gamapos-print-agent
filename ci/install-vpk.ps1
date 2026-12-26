@@ -2,7 +2,9 @@
 #
 # SATU tempat versi (DA-09, papan gamapos-go-2 board-desktop-app):
 #   <PackageReference Include="Velopack" Version="..."> di src/SpikeTransport/SpikeTransport.vbproj
-# Pustaka di dalam agen dan alat pembuat paket harus seversi; angka itu tidak ditulis di tempat lain.
+# Pustaka di dalam agen dan alat pembuat paket harus seversi; alat tidak membaca angka itu dari tempat lain.
+# Menaikkan angka itu mengganti Setup.exe dan Update.exe di semua toko: versi yang DISETUJUI dicatat di
+# docs/release-journal.md (Catatan gerbang) dan langkah CI memerahkan bila vbproj berbeda dari catatan itu.
 # Dipakai workflow ci (paket uji), workflow release, dan pemasangan manual di VM.
 #
 # Pakai:

@@ -30,6 +30,11 @@ pembaruan.
 - [ ] Pintu pasang pembaruan tetap satu (sejak 1.6.0; README §Pembaruan diri): di luar komentar, `ApplyUpdatesAndRestart`
       hanya dipanggil `Updater.TryApplyWhenSafe`, tidak ada `WaitExitThenApplyUpdates`, dan `SetAutoApplyOnStartup(False)`
       masih ada di `Program.Main` — dijaga langkah CI "Satu pintu pasang pembaruan".
+- [ ] Versi Velopack di vbproj (`PackageReference Include="Velopack"`) sama dengan rilis sebelumnya. Angka itu juga
+      menentukan versi CLI `vpk` (`ci/install-vpk.ps1`), jadi menaikkannya mengganti `Setup.exe` dan `Update.exe` di
+      semua toko. Bila berubah: ada catatan keputusan bertanggal di `release-journal.md` §Catatan gerbang, baris "Versi
+      Velopack yang disetujui untuk rilis" di sana sudah diganti (dijaga langkah CI), dan butir "Bukti mesin uji" di
+      bawah dikerjakan.
 - [ ] Perubahan endpoint dicatat di `gamapos-go-2/docs/reference/print-agent-contract.md` §C
       (delta berversi) + `P-xxx` register — commit repo Go menyebut commit repo ini.
 - [ ] Perubahan perilaku cetak armada (aturan mutlak 3) sudah DIKETOK pemilik dan disebut di

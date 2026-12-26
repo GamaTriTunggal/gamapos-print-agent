@@ -48,6 +48,18 @@ jobs:
           $off = @(Select-String -Path src/SpikeTransport/Program.vb -Pattern 'SetAutoApplyOnStartup\(False\)' |
                    Where-Object { $_.Line.TrimStart() -notmatch "^'" })
           if ($off.Count -ne 1) { throw "SetAutoApplyOnStartup(False) harus ada tepat sekali di Program.vb" }
+      # Versi Velopack di vbproj menentukan pustaka di dalam agen DAN alat pembuat paket (ci/install-vpk.ps1):
+      # menaikkannya mengganti Setup.exe dan Update.exe di semua toko. Karena itu harus cocok dengan versi yang
+      # dicatat disetujui di jurnal rilis; menaikkannya = ubah vbproj dan baris jurnal itu, dengan alasannya.
+      - name: Versi Velopack = versi yang disetujui di jurnal rilis (DA-05)
+        shell: pwsh
+        run: |
+          $wanted = ./ci/install-vpk.ps1 -PrintOnly
+          $approved = @(Select-String -Path docs/release-journal.md -Pattern '^- \*\*Versi Velopack yang disetujui untuk rilis: `([^`]+)`\*\*')
+          if ($approved.Count -ne 1) { throw "docs/release-journal.md harus memuat tepat satu baris 'Versi Velopack yang disetujui untuk rilis'" }
+          $recorded = $approved[0].Matches[0].Groups[1].Value
+          if ($recorded -ne $wanted) { throw "Velopack di vbproj ($wanted) belum disetujui di jurnal rilis ($recorded): catat keputusannya di docs/release-journal.md bagian Catatan gerbang" }
+          Write-Host "Velopack $wanted = versi yang disetujui di jurnal rilis."
       - name: Build (Release, net48)
         run: dotnet build src/SpikeTransport/SpikeTransport.vbproj -c Release --nologo
       - name: Gerbang schema v1/v2 tanpa printer
