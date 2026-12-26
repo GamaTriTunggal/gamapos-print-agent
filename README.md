@@ -213,6 +213,14 @@ mengunduh dan memasang dipisah:
 - Jejak: baris `Update: …` di `logs\agent-YYYYMMDD.log` (alasan belum memasang ditulis tiap kali alasannya berubah, hanya
   nama berkas exe), dan catatan Velopack di `%LOCALAPPDATA%\velopack\velopack_GamaPrintAgent.log`.
 
+**Alamat pembaruan uji** (DA-08 b): variabel lingkungan `GAMA_AGENT_UPDATE_URL` mengalihkan sumber pembaruan dari GitHub
+Releases ke alamat itu (Velopack `SimpleWebSource`: `releases.win.json` + berkas `.nupkg` di alamat yang sama). Diterima
+HANYA bila alamatnya `http`/`https` dengan host persis `localhost`, `127.0.0.1`, atau `[::1]` — pola yang sama dengan
+`GAMA_AGENT_CATALOG_URL`. Nilai lain diabaikan (sumber tetap GitHub Releases) dan dicatat di log tanpa menulis nilainya.
+Dibaca sekali saat agen menyala. Cara pakai di mesin uji: sajikan isi folder paket uji (§CI) dengan server berkas statis
+di komputer itu sendiri, isi variabelnya, lalu nyalakan ulang agen. Komputer toko tidak bisa diarahkan ke server lain
+lewat variabel ini.
+
 ## CI
 
 `.github/workflows/ci.yml` (windows-latest, tiap push/PR): grep larangan uninstall driver (aturan mutlak 2) → `dotnet build`

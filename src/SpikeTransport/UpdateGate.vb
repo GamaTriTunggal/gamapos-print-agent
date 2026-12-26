@@ -1,4 +1,5 @@
-' Syarat pasang pembaruan (papan gamapos-go-2 `board-desktop-app`, butir DA-04).
+' Syarat pasang pembaruan + pemeriksa alamat pembaruan uji (papan gamapos-go-2
+' `board-desktop-app`, butir DA-04 dan DA-08).
 '
 ' Mengapa ada: saat memasang, Velopack mematikan SEMUA proses yang exe-nya berada di
 ' folder pemasangan lalu hanya menyalakan lagi program utama. Maka pembaruan hanya boleh
@@ -58,10 +59,20 @@ Friend NotInheritable Class InstallFolderScan
     Friend Property Others As New List(Of RunningProcess)()
 End Class
 
+' Hasil membaca variabel alamat pembaruan uji.
+Friend Enum UpdateUrlOverride
+    NotSet      ' variabel kosong → sumber tetap (GitHub Releases)
+    Accepted    ' alamat http(s) ke komputer ini sendiri
+    Rejected    ' terisi tetapi bukan alamat komputer ini → diabaikan, dicatat di log
+End Enum
+
 Friend Module UpdateGate
 
     ' Lama agen harus menganggur (tanpa cetak / Pasang otomatis) sebelum pemeriksaan berkala memasang.
     Friend ReadOnly RequiredIdle As TimeSpan = TimeSpan.FromMinutes(10)
+
+    ' DA-08 (b): alamat pembaruan uji. Pola sama dengan GAMA_AGENT_CATALOG_URL (RecipeCatalog.vb).
+    Friend Const UpdateUrlVariable As String = "GAMA_AGENT_UPDATE_URL"
 
     ' Boleh memasang sekarang? Urutan pemeriksaan = urutan alasan yang dicatat.
     Friend Function DecideUpdateApply(facts As UpdateApplyFacts) As UpdateApplyDecision
@@ -113,6 +124,23 @@ Friend Module UpdateGate
             End If
         Next
         Return result
+    End Function
+
+    ' DA-08 (b): variabel hanya diterima bila alamatnya http/https ke komputer ini sendiri —
+    ' host persis localhost, 127.0.0.1, atau [::1]. Selain itu DIABAIKAN (bukan dipakai):
+    ' komputer toko tidak boleh bisa diarahkan ke server lain lewat variabel ini.
+    Friend Function ResolveUpdateUrlOverride(raw As String, ByRef url As String) As UpdateUrlOverride
+        url = Nothing
+        If String.IsNullOrWhiteSpace(raw) Then Return UpdateUrlOverride.NotSet
+        Dim u As Uri = Nothing
+        If Not Uri.TryCreate(raw.Trim(), UriKind.Absolute, u) Then Return UpdateUrlOverride.Rejected
+        If u.Scheme <> "http" AndAlso u.Scheme <> "https" Then Return UpdateUrlOverride.Rejected
+        If Not String.IsNullOrEmpty(u.UserInfo) Then Return UpdateUrlOverride.Rejected
+        ' Cocokkan HOST persis (bukan awalan) → "localhost.evil.com" dan "127.0.0.1.evil.com" ditolak.
+        Dim host As String = u.Host.Trim("["c, "]"c).ToLowerInvariant()
+        If host <> "localhost" AndAlso host <> "127.0.0.1" AndAlso host <> "::1" Then Return UpdateUrlOverride.Rejected
+        url = u.AbsoluteUri
+        Return UpdateUrlOverride.Accepted
     End Function
 
 End Module

@@ -81,16 +81,30 @@ Module Updater
         _restartedByUpdater = True
     End Sub
 
-    ' Satu UpdateManager untuk seluruh umur proses.
+    ' Satu UpdateManager untuk seluruh umur proses. Sumbernya ditentukan sekali (DA-08 b):
+    ' GAMA_AGENT_UPDATE_URL bila alamatnya komputer ini sendiri, selain itu GitHub Releases.
     Private Function Manager() As UpdateManager
         If _manager IsNot Nothing OrElse _managerFailed Then Return _manager
         Try
-            _manager = New UpdateManager(New GithubSource(RepoUrl, Nothing, False))
+            _manager = New UpdateManager(ResolveSource())
         Catch ex As Exception
             _managerFailed = True
             Console.WriteLine("Update: tidak bisa disiapkan: " & ex.Message)
         End Try
         Return _manager
+    End Function
+
+    Private Function ResolveSource() As IUpdateSource
+        Dim url As String = Nothing
+        Select Case ResolveUpdateUrlOverride(Environment.GetEnvironmentVariable(UpdateUrlVariable), url)
+            Case UpdateUrlOverride.Accepted
+                Console.WriteLine("Update: sumber pembaruan UJI " & url & " (" & UpdateUrlVariable & ") — bukan GitHub Releases")
+                Return New SimpleWebSource(url)
+            Case UpdateUrlOverride.Rejected
+                ' Nilainya sengaja tidak ditulis ke log.
+                Console.WriteLine("Update: " & UpdateUrlVariable & " DIABAIKAN — hanya http/https ke localhost, 127.0.0.1, atau [::1]. Memakai GitHub Releases.")
+        End Select
+        Return New GithubSource(RepoUrl, Nothing, False)
     End Function
 
     ' Periksa sumber pembaruan. Ada versi baru → UNDUH saja; pemasangannya menunggu

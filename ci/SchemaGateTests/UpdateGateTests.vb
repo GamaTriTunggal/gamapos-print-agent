@@ -1,5 +1,6 @@
-' DA-04 (gamapos-go-2 papan board-desktop-app): pembaruan agen hanya terpasang
-' saat aman. Yang diuji di sini fungsi murni UpdateGate.vb (tanpa Velopack, tanpa
+' DA-04 / DA-08 (gamapos-go-2 papan board-desktop-app): pembaruan agen hanya
+' terpasang saat aman, dan alamat pembaruan uji hanya boleh ke komputer itu
+' sendiri. Yang diuji di sini fungsi murni UpdateGate.vb (tanpa Velopack, tanpa
 ' daftar proses Windows). Bukti di mesin uji Windows = butir papan tersendiri.
 Option Strict On
 Option Explicit On
@@ -14,7 +15,8 @@ Module UpdateGateTests
         CheckReasons()
         CheckPathInsideFolder()
         CheckInstallFolderScan()
-        Console.WriteLine("Update gate (DA-04): apply decision over every fact combination, reasons and install-folder scan passed (not a Windows update run).")
+        CheckUpdateUrl()
+        Console.WriteLine("Update gate (DA-04/DA-08): apply decision over every fact combination, reasons, install-folder scan and loopback-only update URL passed (not a Windows update run).")
     End Sub
 
     ' Seluruh kombinasi fakta dibandingkan dengan aturan papan yang ditulis ulang
@@ -243,6 +245,55 @@ Module UpdateGateTests
         facts.ProcessScanOk = lost.Ok
         facts.OtherProcessCount = lost.Others.Count
         ExpectDecision("agen sendiri tidak terlihat", facts, UpdateApplyDecision.ProcessScanFailed)
+    End Sub
+
+    Private Sub CheckUpdateUrl()
+        If UpdateUrlVariable <> "GAMA_AGENT_UPDATE_URL" Then Throw New InvalidOperationException("Nama variabel alamat pembaruan uji berubah.")
+        For Each unset In {Nothing, "", "   ", vbTab}
+            Dim url As String = "sisa"
+            If ResolveUpdateUrlOverride(unset, url) <> UpdateUrlOverride.NotSet OrElse url IsNot Nothing Then
+                Throw New InvalidOperationException("Variabel kosong tidak dianggap tidak terisi.")
+            End If
+        Next
+        For Each scenario In {
+            (Raw:="http://localhost:9120/", Url:="http://localhost:9120/"),
+            (Raw:="http://127.0.0.1:9120/feed", Url:="http://127.0.0.1:9120/feed"),
+            (Raw:="http://[::1]:9120/feed/", Url:="http://[::1]:9120/feed/"),
+            (Raw:="https://localhost/releases", Url:="https://localhost/releases"),
+            (Raw:="  http://127.0.0.1:9120  ", Url:="http://127.0.0.1:9120/"),
+            (Raw:="HTTP://LOCALHOST:9120/Feed", Url:="http://localhost:9120/Feed")}
+            Dim url As String = Nothing
+            If ResolveUpdateUrlOverride(scenario.Raw, url) <> UpdateUrlOverride.Accepted OrElse url <> scenario.Url Then
+                Throw New InvalidOperationException("Alamat komputer sendiri ditolak: " & scenario.Raw & " -> " & If(url, "(kosong)"))
+            End If
+        Next
+        For Each rejected In {
+            "https://github.com/GamaTriTunggal/gamapos-print-agent",
+            "https://app.gamapos.id/update",
+            "http://192.168.1.10:9120/",
+            "http://10.0.0.5/",
+            "http://localhost.evil.example/",
+            "http://127.0.0.1.evil.example/",
+            "http://evil.example/localhost",
+            "http://evil.example/?host=127.0.0.1",
+            "http://localhost@evil.example/",
+            "http://user:pass@localhost:9120/",
+            "http://127.0.0.2:9120/",
+            "http://0.0.0.0:9120/",
+            "http://mesin-kasir:9120/",
+            "ftp://localhost/feed",
+            "file:///C:/feed",
+            "C:\feed",
+            "\\server\feed",
+            "localhost:9120",
+            "//localhost:9120/",
+            "/feed",
+            "bukan alamat"}
+            Dim url As String = "sisa"
+            If ResolveUpdateUrlOverride(rejected, url) <> UpdateUrlOverride.Rejected OrElse url IsNot Nothing Then
+                Throw New InvalidOperationException("Alamat di luar komputer sendiri diterima: " & rejected)
+            End If
+        Next
     End Sub
 
     ' Keadaan yang memenuhi semua syarat untuk pemicu itu.
