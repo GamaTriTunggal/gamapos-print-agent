@@ -298,6 +298,14 @@ Module WindowRulesTests
         If BuildWindowTitle("Kasir", Staging, True, StartUrlOverride.Rejected) <> "Kasir — GamaPOS percobaan: staging.gamapos.id (alamat uji ditolak)" Then
             Fail("Judul tidak menandai alamat uji yang ditolak.")
         End If
+        ' Judul halaman web sudah berakhiran nama aplikasi; nama itu tidak ditulis dua kali.
+        For Each pageTitle In {"Masuk — GamaPOS", "Masuk - GamaPOS", "Masuk | GamaPOS", "Masuk – gamapos"}
+            If BuildWindowTitle(pageTitle, Staging, False, StartUrlOverride.NotSet) <> "Masuk — GamaPOS percobaan: staging.gamapos.id" Then
+                Fail("Nama aplikasi diulang di judul: " & BuildWindowTitle(pageTitle, Staging, False, StartUrlOverride.NotSet))
+            End If
+        Next
+        If BuildWindowTitle(" — GamaPOS", Staging, False, StartUrlOverride.NotSet) <> "GamaPOS percobaan: staging.gamapos.id" Then Fail("Judul halaman tanpa nama halaman salah.")
+        If BuildWindowTitle("Tentang GamaPOS", Staging, False, StartUrlOverride.NotSet) <> "Tentang GamaPOS — GamaPOS percobaan: staging.gamapos.id" Then Fail("Judul halaman tanpa tanda pisah terpotong.")
         Dim longTitle As String = BuildWindowTitle(New String("x"c, 500) & vbCrLf, Staging, False, StartUrlOverride.NotSet)
         If longTitle.Length > 80 + 60 OrElse longTitle.IndexOf(vbCr) >= 0 OrElse longTitle.IndexOf(vbLf) >= 0 Then Fail("Judul panjang tidak dipotong.")
     End Sub

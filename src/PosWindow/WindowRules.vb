@@ -385,12 +385,23 @@ Friend Module WindowRules
             page.Append(If(Char.IsControl(c), " "c, c))
         Next
         Dim title As String = page.ToString().Trim()
+        ' Judul halaman web berakhiran nama aplikasi sesudah tanda pisah ("Masuk — GamaPOS"); nama itu
+        ' tidak diulang. "Tentang GamaPOS" (tanpa tanda pisah) dibiarkan utuh.
+        If title.EndsWith("GamaPOS", StringComparison.OrdinalIgnoreCase) Then
+            Dim head As String = title.Substring(0, title.Length - 7).TrimEnd()
+            Dim separators As Char() = {"—"c, "–"c, "-"c, "|"c}
+            If head.Length = 0 Then
+                title = ""
+            ElseIf Array.IndexOf(separators, head(head.Length - 1)) >= 0 Then
+                title = head.TrimEnd(separators).Trim()
+            End If
+        End If
         Dim app As String = "GamaPOS"
         If TrialBuild OrElse testSettingsPresent Then
             app &= If(TrialBuild, " percobaan", " uji") & ": " & If(primaryHost, "")
             If overrideResult = StartUrlOverride.Rejected Then app &= " (alamat uji ditolak)"
         End If
-        If title = "" OrElse String.Equals(title, "GamaPOS", StringComparison.OrdinalIgnoreCase) Then Return app
+        If title = "" Then Return app
         Return title & " — " & app
     End Function
 

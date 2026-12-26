@@ -266,6 +266,7 @@ tidak pernah dirilis ke toko**; versi rilisnya butir DA-30 (Tahap 3, menunggu ke
 | Komputer tanpa WebView2 | Diperiksa sebelum komponen dibuat; pesan dua tombol: pasang WebView2 (pemasang resmi Microsoft, tanpa hak admin) atau buka GamaPOS di browser | `RuntimeSetup.vb` |
 | Pengenal browser | Pengenal bawaan WebView2 + ` GamaPOSDesktop/<versi>` | `WindowRules.BuildUserAgent` |
 | Satu jendela | Satu proses jendela per pengguna; proses kedua hanya meminta jendela yang ada tampil ke depan | `Program.vb`, `NativeMethods.vb` |
+| Pustaka pemuat WebView2 | Proyek dibangun AnyCPU dengan `PlatformTarget` tertulis, sehingga pemuat x86, x64, dan arm64 ikut di `runtimes\win-*\native\`. Jendela memuat pemuat dari jalur penuh di folder exe sebelum memakai WebView2; bila berkasnya tidak ada, jendela berhenti dengan pesan. Tanpa keduanya Windows mencari `WebView2Loader.dll` lewat PATH dan pustaka milik program lain bisa termuat (terjadi di run CI 51944435982) | `PosWindow.vbproj`, `RuntimeSetup.LoadOwnLoader`; dijaga `ci/window-smoke.ps1` |
 
 Unduhan, dialog cetak browser, Layar penuh, dan menu klik kanan dibiarkan bawaan WebView2 (diputuskan sesudah uji, DA-18).
 Versi jendela dibaca dari `<Version>` proyek agen (aturan mutlak 5); tidak ada angka versi kedua. Catatan jendela
