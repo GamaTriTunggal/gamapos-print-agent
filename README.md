@@ -328,16 +328,44 @@ menyebut host halaman yang sedang tampil.
   `CoreWebView2NavigationStartingEventArgs.Cancel`: "For performance reasons, GET HTTP requests may happen". Halamannya
   tidak tampil dan tidak ada yang dikirim selain permintaan pembuka itu, tetapi "tidak pernah menyentuh produksi" di
   tingkat jaringan tidak dijamin oleh pembatalan saja.
-- Yang belum terbukti berjalan (kodenya ada, belum ada uji yang memaksanya): `Navigate` yang gagal sesudah komponen jadi
-  (kini ikut dicoba lagi); kabar ganda `ProcessFailed` saat jatah pemulihan habis (kini satu pesan saja); ikon yang
-  diklik selagi proses jendela lama sedang berakhir (kunci kini dilepas lebih awal); pemasang WebView2 yang melewati 15
-  menit atau berakhir dengan kode bukan nol di komputer yang sungguh tanpa WebView2. Pemasangan WebView2 dari keadaan
-  kosong juga belum terbukti (runner CI sudah punya WebView2).
-- Agen yang baru menyalakan jendela tidak memasang pembaruan pada nyala itu. Di komputer yang daftar prosesnya selalu
-  gagal dibaca, pemeriksaan berkala juga tidak memasang, jadi pembaruan hanya terpasang pada nyala tanpa jendela (nyala
-  otomatis Windows). Bila di komputer seperti itu nyala otomatis agen dimatikan pengguna (Task Manager → Startup) dan
-  agen selalu dinyalakan lewat ikon, pembaruan tidak terpasang sampai `Setup.exe` dijalankan. Tandanya di log agen:
-  `Update: … belum dipasang (Startup): WindowOpenedAtStartup` berulang tiap hari bersama `daftar proses tidak terbaca`.
+- Yang belum terbukti berjalan (kodenya ada, belum ada uji yang memaksanya):
+  - **Pesan "Coba lagi" yang tidak menumpuk** (`PosForm.AskRetry`, penjaga `_askingRetry`): butuh dua kabar gagal
+    selagi satu pesan tampil, yaitu kabar ganda `ProcessFailed` saat jatah pemulihan habis. Tidak ada cara memaksa
+    kabar ganda itu di runner, dan kegagalan buatan tidak melewatinya. Membuang penjaganya tidak memerahkan uji mana pun.
+  - **Kunci "satu proses jendela" yang dilepas lebih awal** (`Program.ReleaseInstanceLock`): proses kedua memutuskan
+    dari "apakah kunci bernama itu masih ADA", jadi yang membuat ikon berikutnya membuka jendela baru adalah pegangan
+    kunci yang ditutup (`Dispose`), bukan `ReleaseMutex`. Kunci baru dilepas sesudah komponen WebView2 dibuang, dan
+    masih dipegang selama jendela menunggu jawaban halaman soal troli (paling lama 1,5 detik): ikon yang diklik pada
+    saat-saat itu tetap berakhir sebagai "tampil ke depan" ke jendela yang sedang ditutup. Celahnya menyempit, tidak
+    hilang, dan smoke selalu menunggu proses lama hilang sebelum menyalakan yang baru, jadi jalur ini tidak teruji.
+  - **Komputer yang sungguh tanpa WebView2**: semua nyala di CI yang sampai ke pemasang memakai keadaan yang ditiru
+    (`simulate_missing_webview2=1`), jadi nilai "tidak ditiru" tidak pernah melewati `RuntimeSetup` (aturannya sendiri,
+    `WindowRules.DecideInstallOutcome`, teruji untuk kedua nilai). Belum terbukti: pemasangan dari keadaan kosong,
+    pemasang yang berakhir dengan kode bukan nol padahal WebView2 terbaca, dan pemasang yang melewati 15 menit.
+  - **Pemasang kedua selagi yang pertama masih berjalan**: tombol pasang hanya ditahan selama pesan itu terbuka. Pesan
+    ditutup lalu ikon diklik lagi = pesan baru dengan tombol pasang menyala. Folder unduhan pemasang pertama juga
+    tertinggal di `%TEMP%` (dicatat tanpa jalur).
+  - `Navigate` yang gagal **sungguhan** sesudah komponen jadi: yang dibuktikan smoke langkah 8c adalah kegagalan buatan
+    di tempat yang sama.
+- **Pembaruan menunggu selama jendela terbuka.** Agen yang baru menyalakan jendela tidak memasang pada nyala itu, dan
+  pemeriksaan berkala tidak memasang selagi `GamaPOS.exe` hidup (Velopack mematikan jendela saat memasang). Paket
+  terunduh baru terpasang pada salah satu dari dua saat: (a) nyala tanpa jendela, yaitu nyala otomatis Windows saat
+  masuk (`--autostart`); (b) detak pemeriksaan berkala (tiap menit) yang jatuh sesudah jendela ditutup, selagi agen
+  masih hidup dan cetakan terakhir sudah lewat 10 menit. Toko yang jendelanya terbuka sepanjang hari dan mematikan
+  komputer begitu jendela ditutup praktis hanya memperbarui diri lewat (a). Maka pembaruan **tidak pernah terpasang** —
+  di komputer yang daftar prosesnya sehat sekalipun — bila salah satu ini berlaku:
+  - nyala otomatis agen dimatikan pengguna di Task Manager → Startup (agen menulis ulang catatan nyala otomatisnya
+    tiap menyala, tetapi tidak membatalkan sakelar Task Manager itu) dan agen selalu dinyalakan lewat ikon: tiap nyala
+    membuka jendela, jadi (a) tidak pernah terjadi, dan yang tersisa hanya (b);
+  - komputer tidak pernah dimatikan dan jendela tidak pernah ditutup (hanya ditidurkan): (a) dan (b) sama-sama tidak
+    terjadi.
+
+  Tandanya di log agen: `Update: … belum dipasang (Startup): WindowOpenedAtStartup` tiap kali agen menyala lewat ikon,
+  lalu `… belum dipasang (Periodic): NotIdle` atau `OtherProcessRunning — GamaPOS.exe`, **tanpa** baris `daftar proses
+  tidak terbaca`. Obatnya: tutup jendela dan biarkan komputer menyala 10 menit tanpa mencetak, atau jalankan
+  `Setup.exe`. Di komputer yang daftar prosesnya selalu gagal dibaca, (b) juga tidak pernah terjadi (baris `daftar
+  proses tidak terbaca` ikut muncul), jadi hanya (a) yang tersisa. Seberapa sering nyala otomatis dimatikan di toko
+  belum diukur; ini akibat rancangan "jendela terbuka = jangan pasang", bukan cacat satu commit.
 
 **Paket percobaan** (job CI `trial-window-package`, jalur DA-09): tiap PR dari cabang repo ini menghasilkan dua berkas
 hasil run — bukan rilis, pre-release, atau tag. Isinya paket berjudul `GamaPOS`, pengenal paket tetap `GamaPrintAgent`,
