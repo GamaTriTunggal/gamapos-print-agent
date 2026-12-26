@@ -18,5 +18,8 @@
     <Compile Include="../SchemaGateTests/UpdateGateTests.vb" Link="UpdateGateTests.vb" />
     <Compile Include="../../src/SpikeTransport/UpdateGate.vb" Link="UpdateGate.vb" />
     <Compile Include="../../src/SpikeTransport/InstallFolderProcesses.vb" Link="InstallFolderProcesses.vb" />
+    <!-- Tahap 2 papan desktop-app: keputusan "buka jendela" milik agen (DA-11), juga diuji di runtime agen. -->
+    <Compile Include="../SchemaGateTests/WindowLaunchTests.vb" Link="WindowLaunchTests.vb" />
+    <Compile Include="../../src/SpikeTransport/WindowLaunchGate.vb" Link="WindowLaunchGate.vb" />
   </ItemGroup>
 </Project>

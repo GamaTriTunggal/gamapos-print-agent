@@ -14,6 +14,7 @@ Module Program
             Return 0
         End If
         UpdateGateTests.Run()
+        WindowLaunchTests.Run()
         Return 0
     End Function
 End Module

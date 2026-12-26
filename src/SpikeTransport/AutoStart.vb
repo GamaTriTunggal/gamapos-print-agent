@@ -17,11 +17,17 @@ Module AutoStart
     Private Const ValueName As String = "GamaPrintAgent"
 
     ' Daftarkan agent agar jalan otomatis saat user login.
-    Public Sub Enable()
+    '
+    ' DA-11 (papan gamapos-go-2 `board-desktop-app`): bila paket memuat exe jendela, catatannya
+    ' diberi tanda --autostart, supaya agen yang dinyalakan Windows saat masuk TIDAK membuka jendela
+    ' (exe agen tanpa tanda = klik ikon = buka jendela). Catatan ini ditulis ulang tiap agen menyala,
+    ' jadi komputer yang catatannya masih tanpa tanda (ditulis agen 1.5.1) berganti sendiri begitu
+    ' agen baru menyala sekali. Tanpa exe jendela: isinya sama persis dengan sebelumnya.
+    Public Sub Enable(Optional windowInstalled As Boolean = False)
         Try
-            Dim exe As String = """" & Application.ExecutablePath & """"
+            Dim command As String = WindowLaunchGate.AutoStartCommand(Application.ExecutablePath, windowInstalled)
             Using k = Registry.CurrentUser.OpenSubKey(RunSubKey, writable:=True)
-                If k IsNot Nothing Then k.SetValue(ValueName, exe)
+                If k IsNot Nothing Then k.SetValue(ValueName, command)
             End Using
         Catch
             ' gagal daftar auto-start tak boleh menggagalkan agent

@@ -121,17 +121,49 @@ Module Program
         ' dinyalakan DIMATIKAN. Bawaannya menyala dan berjalan di sini — SEBELUM pemeriksaan agen kedua —
         ' sehingga exe agen mana pun yang dinyalakan memasang paket terunduh dan Update.exe mematikan
         ' semua program dari folder pemasangan. Pemasangan kini hanya lewat Updater.TryApplyWhenSafe.
+        Dim restartedByUpdater As Boolean = False
+        Dim firstRun As Boolean = False
         Dim lifecycle As VelopackApp = VelopackApp.Build()
         lifecycle.SetAutoApplyOnStartup(False)
-        lifecycle.OnRestarted(Sub(installed As SemanticVersion) Updater.MarkRestartedByUpdater())
+        lifecycle.OnRestarted(Sub(installed As SemanticVersion)
+                                  restartedByUpdater = True
+                                  Updater.MarkRestartedByUpdater()
+                              End Sub)
+        ' Nyala pertama sesudah installer selesai (tanda VELOPACK_FIRSTRUN): dikenali untuk DA-11.
+        lifecycle.OnFirstRun(Sub(installed As SemanticVersion) firstRun = True)
         lifecycle.Run()
+
+        ' DA-11: ikon GamaPOS menunjuk exe agen. Dinyalakan tanpa tanda (klik ikon, atau nyala pertama
+        ' sesudah installer) → exe jendela ikut dinyalakan, juga bila proses ini agen kedua. Nyala
+        ' otomatis Windows, nyala ulang sesudah pembaruan, dan kait Velopack tidak membuka jendela.
+        ' Tanpa exe jendela di folder ini (paket tanpa jendela) keputusannya selalu "tidak" dan tidak
+        ' ada yang berubah dari sebelumnya. Seluruh aturannya: WindowLaunchGate.DecideWindowLaunch.
+        Dim windowInstalled As Boolean = WindowLauncher.IsWindowInstalled()
+        Dim windowDecision As WindowLaunchDecision = WindowLaunchGate.DecideWindowLaunch(New WindowLaunchFacts With {
+            .WindowInstalled = windowInstalled,
+            .CommandLineArgs = Environment.GetCommandLineArgs(),
+            .RestartedByUpdater = restartedByUpdater,
+            .FirstRun = firstRun})
 
         ' Single-instance (per sesi user): cegah dua agent rebutan port 9111 + file log.
         Dim createdNew As Boolean = False
         _instanceMutex = New Mutex(True, "GamaPrintAgent_SingleInstance_9111", createdNew)
-        If Not createdNew Then Return   ' sudah ada instance → keluar diam-diam (dan tidak pernah memasang pembaruan)
+        If Not createdNew Then
+            ' Sudah ada agen: proses ini tidak pernah memasang pembaruan dan tidak menulis log. Yang
+            ' dikerjakannya hanya membuka jendela bila ia dinyalakan klik ikon (DA-11), lalu keluar.
+            If WindowLaunchGate.ShouldOpenWindow(windowDecision) Then WindowLauncher.Launch()
+            Return
+        End If
 
         AppPaths.SetupLogging()   ' Console.WriteLine → file log (WinExe tak punya jendela console)
+
+        ' DA-11: jendela dinyalakan SEBELUM syarat pasang ditanyakan. Dengan begitu jendela yang baru
+        ' dibuka pengguna terhitung "program lain dari folder pemasangan" dan paket terunduh menunggu
+        ' sampai jendela ditutup (DA-21), bukan terpasang pada klik ikon itu dan menutup jendelanya.
+        If windowInstalled Then
+            Console.WriteLine(DateTime.Now.ToString("HH:mm:ss") & " Window: " & windowDecision.ToString())
+            If WindowLaunchGate.ShouldOpenWindow(windowDecision) Then WindowLauncher.Launch()
+        End If
 
         ' DA-04 (c): agen pertama baru menyala dan belum melayani apa pun → paket yang sudah terunduh
         ' dipasang SEKARANG bila syaratnya terpenuhi (tanpa menunggu 10 menit). Bila memasang, proses
@@ -143,7 +175,9 @@ Module Program
         Updater.NoteCommandLine(Environment.GetCommandLineArgs())
         Updater.TryApplyWhenSafe(UpdateApplyTrigger.Startup)
 
-        AutoStart.Enable()        ' daftar auto-start (HKCU Run) — agent jalan otomatis tiap login user
+        ' Daftar auto-start (HKCU Run) — agent jalan otomatis tiap login user. Dengan exe jendela di
+        ' paket, catatannya diberi tanda --autostart supaya masuk Windows tidak membuka jendela (DA-11).
+        AutoStart.Enable(windowInstalled)
         RecipeCatalog.Load()      ' PR-12: benih → salinan terakhir-berhasil; server disegarkan oleh timer tray
         Application.EnableVisualStyles()
         Application.SetCompatibleTextRenderingDefault(False)
