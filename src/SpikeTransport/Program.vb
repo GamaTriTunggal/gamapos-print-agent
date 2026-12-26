@@ -32,15 +32,19 @@ Module Program
     Private Const SchemaVersion As Integer = 1
 
     ' Waktu aktivitas terakhir (cetak / pemasangan) — penerapan update saat MENGANGGUR (K-16 #7).
-    Private _lastActivityUtc As DateTime = DateTime.UtcNow
+    ' Dicatat sebagai bacaan penghitung waktu tetap (Stopwatch), BUKAN jam dinding: jam Windows yang
+    ' dimajukan atau dimundurkan tidak mengubah lama menganggur. Ditulis dari thread cetak dan dibaca
+    ' dari thread UI, karena itu lewat Interlocked.
+    Private _lastActivityTimestamp As Long = System.Diagnostics.Stopwatch.GetTimestamp()
 
     Friend Sub MarkActivity()
-        _lastActivityUtc = DateTime.UtcNow
+        Interlocked.Exchange(_lastActivityTimestamp, System.Diagnostics.Stopwatch.GetTimestamp())
     End Sub
 
     ' Sudah berapa lama tanpa cetak / Pasang otomatis. Salah satu fakta syarat pasang (UpdateGate, DA-04).
     Friend Function IdleTime() As TimeSpan
-        Return DateTime.UtcNow - _lastActivityUtc
+        Return UpdateGate.ElapsedBetween(Interlocked.Read(_lastActivityTimestamp),
+                                         System.Diagnostics.Stopwatch.GetTimestamp(), System.Diagnostics.Stopwatch.Frequency)
     End Function
 
     Public Function AgentVersionString() As String

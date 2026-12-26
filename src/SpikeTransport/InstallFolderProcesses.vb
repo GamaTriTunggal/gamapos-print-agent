@@ -39,6 +39,34 @@ Friend Module InstallFolderProcesses
     Private Function CloseHandle(handle As IntPtr) As <MarshalAs(UnmanagedType.Bool)> Boolean
     End Function
 
+    ' Proses yang hidup dari folder `root` (di kedalaman berapa pun) selain proses ini. SATU fungsi
+    ' untuk agen (root = folder pemasangan Velopack) dan uji CI (root = folder di atas exe uji),
+    ' supaya yang diuji di .NET Framework 4.8 = yang dipakai agen terpasang. Melempar bila daftar
+    ' proses gagal dibaca.
+    Friend Function ScanFolder(root As String) As InstallFolderScan
+        If String.IsNullOrEmpty(root) Then Return New InstallFolderScan()
+        Dim ownId As Integer
+        Dim ownLaunched As String = ""
+        Using own As Process = Process.GetCurrentProcess()
+            ownId = own.Id
+            Try
+                ' Cara yang sama dengan Velopack menentukan folder pemasangan (DefaultProcessImpl).
+                ownLaunched = Path.GetFullPath(own.MainModule.FileName)
+            Catch
+            End Try
+        End Using
+        Dim processes As List(Of RunningProcess) = Snapshot()
+        Dim ownListed As String = ""
+        For Each p As RunningProcess In processes
+            If p.ProcessId = ownId Then ownListed = p.ExePath
+        Next
+        Dim scanRoot As String = AlignInstallFolder(NormalizePath(root), NormalizePath(ownLaunched), ownListed)
+        Dim scan As InstallFolderScan = ScanInstallFolder(processes, scanRoot, ownId)
+        scan.ProcessCount = processes.Count
+        scan.OwnPathRead = Not String.IsNullOrEmpty(ownListed)
+        Return scan
+    End Function
+
     ' Semua proses yang jalur exe-nya terbaca. Melempar bila daftar proses sendiri gagal dibaca.
     Friend Function Snapshot() As List(Of RunningProcess)
         Dim list As New List(Of RunningProcess)()

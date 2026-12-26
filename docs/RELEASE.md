@@ -5,7 +5,21 @@ Setiap butir wajib dicentang; hasilnya dicatat di `release-journal.md`.
 
 Sejak 1.6.0 "≤ 6 jam" adalah waktu paket TERUNDUH. Paket baru terpasang saat aman: agen menganggur 10 menit dan
 tidak ada program lain yang hidup dari folder pemasangan, atau saat agen dinyalakan (README §Pembaruan diri). Agen
-1.5.1 dan sebelumnya memasang kira-kira semenit sesudah unduh.
+1.5.1 dan sebelumnya memasang kira-kira semenit sesudah unduh — menurut kode Velopack 1.2.0; pengamatannya di mesin
+uji adalah butir DA-02 papan `gamapos-go-2` `board-desktop-app` dan belum dikerjakan.
+
+**Menarik rilis (tandai pre-release lagi) bukan jalan mundur yang lengkap.** Karena jarak terunduh ke terpasang kini
+bisa berjam-jam:
+
+- Komputer yang BELUM mengunduh: tertahan.
+- Komputer yang SUDAH mengunduh tetapi belum memasang: paketnya dibuang pada pemeriksaan berikutnya ke GitHub (paling
+  lama 6 jam sesudah pemeriksaan sebelumnya). Bila agennya dinyalakan lagi sebelum pemeriksaan itu (komputer dimatikan
+  lalu dinyalakan besok pagi), paket itu TETAP terpasang saat agen menyala.
+- Komputer yang sudah memasang: tetap di versi itu. Velopack tidak pernah menawarkan versi lebih rendah.
+
+Obat yang pasti untuk rilis cacat = rilis perbaikan bernomor lebih tinggi. Rilis perbaikan hanya sampai bila pembaruan
+diri versi yang cacat itu bekerja; karena itu butir "bukti mesin uji" di bawah wajib untuk rilis yang menyentuh jalur
+pembaruan.
 
 ## Sebelum `pack.ps1`
 
@@ -34,6 +48,18 @@ tidak ada program lain yang hidup dari folder pemasangan, atau saat agen dinyala
       `test-package-*` (README §CI) adalah paket uji dan tidak pernah menjadi rilis.
 - [ ] GitHub Release `vX` dibuat sebagai **PRE-RELEASE** (pilot) — seluruh aset `Releases\` (workflow release membuatnya otomatis).
 - [ ] PC uji pemilik memasang `Setup.exe` pre-release; `/health` melaporkan versi baru.
+- [ ] **Bukti mesin uji untuk rilis yang menyentuh jalur pembaruan** (`Updater.vb`, `UpdateGate.vb`,
+      `InstallFolderProcesses.vb`, bagian Velopack di `Program.Main`, timer pasang di `Tray.vb`, atau versi Velopack). CI
+      hanya menguji fungsi murni dan exe dari folder build, tempat Velopack melaporkan "tidak terpasang"; jalur pasang
+      pada agen TERPASANG tidak pernah berjalan di CI. Sebelum promosi, dari agen versi ini yang dipasang lewat
+      `Setup.exe` (bukan dijalankan dari folder build), dilampirkan log agen dan `velopack_GamaPrintAgent.log`:
+      - baris `Update: memasang … (Startup)` dan `Update: memasang … (Periodic)`, masing-masing diikuti versi baru yang
+        menyala — bukti agen versi ini masih bisa memperbarui diri lewat kedua pemicu;
+      - sekali dinyalakan lewat ikon Start/Desktop (peluncur Velopack) dengan paket terunduh: terpasang tepat satu kali;
+      - program kedua dari folder `current` hidup: tidak terpasang, dan log menyebut nama exe-nya (bukti daftar proses
+        terbaca pada agen terpasang);
+      - jalur GitHub Releases dengan kode baru: paket uji `test-package-github-path-*` (README §CI) dipasang tanpa
+        variabel, lalu memperbarui diri ke rilis penuh terbaru.
 
 ## Pilot (papan printer PR-13)
 
@@ -44,5 +70,7 @@ tidak ada program lain yang hidup dari folder pemasangan, atau saat agen dinyala
 ## Promosi
 
 - [ ] Hapus centang pre-release (bit identik, tanpa rebuild).
+- [ ] Jalan mundur ditulis di baris jurnal sesuai kenyataan (lihat "Menarik rilis" di atas): menandai pre-release lagi
+      hanya menahan komputer yang belum memasang; sisanya butuh rilis bernomor lebih tinggi atau `Setup.exe` per komputer.
 - [ ] Hapus pre-release lama yang menumpuk (feed Velopack membaca 10 rilis terakhir).
 - [ ] Baris jurnal ditutup dengan tanggal promosi.

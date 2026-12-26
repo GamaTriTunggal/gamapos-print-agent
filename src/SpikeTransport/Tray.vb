@@ -121,11 +121,24 @@ Friend Class TrayContext
     End Function
 
     Private _applyTimer As System.Windows.Forms.Timer = Nothing
+    Private _lastApplyTickTimestamp As Long = Stopwatch.GetTimestamp()
 
     ' Tiap menit (UI thread): pasang paket terunduh bila aman. Seluruh syaratnya di
     ' UpdateGate.DecideUpdateApply — menganggur 10 menit (K-16 #7), Pasang otomatis tidak berjalan,
     ' dan tidak ada program lain yang hidup dari folder pemasangan (DA-04).
     Private Sub OnApplyTick(sender As Object, e As EventArgs)
+        ' Detak yang datang jauh lebih lambat dari 60 detik = komputer baru bangun dari tidur. Waktu
+        ' tidur bukan "agen menganggur": detak ini dihitung sebagai aktivitas dan tidak memasang, supaya
+        ' pembaruan tidak terpasang pada detik pertama kasir membuka komputer.
+        Dim tickTimestamp As Long = Stopwatch.GetTimestamp()
+        Dim sinceLastTick As TimeSpan = UpdateGate.ElapsedBetween(_lastApplyTickTimestamp, tickTimestamp, Stopwatch.Frequency)
+        _lastApplyTickTimestamp = tickTimestamp
+        If UpdateGate.IsResumeGap(sinceLastTick) Then
+            Program.MarkActivity()
+            Updater.WriteLog("pemeriksaan berkala terlambat " & CLng(Math.Floor(sinceLastTick.TotalMinutes)).ToString() &
+                             " menit (komputer baru bangun) — lama menganggur dihitung dari sekarang")
+            Return
+        End If
         Updater.TryApplyWhenSafe(UpdateApplyTrigger.Periodic)
     End Sub
 

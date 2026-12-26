@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Uji syarat pasang pembaruan (DA-04/DA-08) di .NET Framework 4.8, runtime yang sama dengan agen.
+       ci/SchemaGateTests berjalan di .NET 8; pengurai System.Uri dan pembacaan jalur proses berbeda
+       antar keduanya. Berkas uji dan berkas agen DIBAGI (bukan disalin). Setelan proyek = setelan agen
+       (net48, AnyCPU). Hanya berjalan di Windows (langkah CI job build-smoke). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <RootNamespace>GamaPrintAgent.UpdateGateNet48Tests</RootNamespace>
+    <AssemblyName>UpdateGateNet48Tests</AssemblyName>
+    <LangVersion>latest</LangVersion>
+    <OptionStrict>On</OptionStrict>
+    <OptionExplicit>On</OptionExplicit>
+    <OptionInfer>On</OptionInfer>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <Compile Include="../SchemaGateTests/UpdateGateTests.vb" Link="UpdateGateTests.vb" />
+    <Compile Include="../../src/SpikeTransport/UpdateGate.vb" Link="UpdateGate.vb" />
+    <Compile Include="../../src/SpikeTransport/InstallFolderProcesses.vb" Link="InstallFolderProcesses.vb" />
+  </ItemGroup>
+</Project>

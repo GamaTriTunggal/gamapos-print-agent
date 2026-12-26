@@ -93,6 +93,7 @@ reference/               → PDF "kebenaran" hasil cetak app VB.NET lama (pemban
 lib/                     → Microsoft.VisualBasic.PowerPacks.dll (di-vendor; bukan NuGet)
 ci/smoke.ps1             → smoke di runner Windows (lihat §CI)
 ci/SchemaGateTests/      → uji fungsi murni tanpa printer (schema, layout v2, jendela Status, syarat pasang pembaruan) + daftar proses sungguhan di Windows
+ci/UpdateGateNet48Tests/ → uji syarat pasang pembaruan yang sama (berkas dibagi) di .NET Framework 4.8, runtime agen; hanya di Windows
 ci/install-vpk.ps1       → pasang CLI `vpk` pada versi paket NuGet Velopack di vbproj (satu tempat versi)
 ci/test-package.ps1      → paket UJI tanpa rilis: dua versi berurutan lewat pack.ps1 (lihat §CI)
 docs/                    → RELEASE.md (ceklis), release-journal.md
@@ -191,40 +192,54 @@ mengunduh dan memasang dipisah:
 - **Periksa + unduh** (`Updater.CheckAndStageAsync`): 15 dtk sesudah agen menyala, lalu tiap 6 jam. Paket hanya diunduh ke
   `…\GamaPrintAgent\packages\`; tidak ada pemasangan di langkah ini.
 - **Pasang** hanya lewat satu pintu, `Updater.TryApplyWhenSafe`, yang ditanyakan saat agen pertama baru menyala dan tiap
-  menit sesudahnya. Syaratnya satu fungsi murni, `UpdateGate.DecideUpdateApply` (diuji di `ci/SchemaGateTests`).
-  Pembaruan terpasang hanya bila SEMUA baris ini benar:
+  menit sesudahnya. Syaratnya satu fungsi murni, `UpdateGate.DecideUpdateApply`, diuji di `ci/SchemaGateTests` (.NET 8)
+  dan `ci/UpdateGateNet48Tests` (.NET Framework 4.8, runtime agen). Pembaruan terpasang hanya bila SEMUA baris ini benar:
 
   | Syarat | Dibaca dari |
   |---|---|
   | Ada paket terunduh yang lebih baru dari versi terpasang | Velopack `UpdateManager.UpdatePendingRestart` (isi folder `packages`), bukan ingatan program — paket yang terunduh sebelum agen dimatikan ikut terlihat |
   | Proses ini agen pertama | kunci agen tunggal di `Program.Main`; agen kedua tidak pernah memasang |
+  | Saat baru menyala: bukan dinyalakan ulang oleh Velopack | kait `OnRestarted`. Velopack menyalakan ulang agen juga bila pemasangan gagal; tanpa syarat ini agen berputar |
+  | Pemasangan versi itu belum gagal di proses ini | dinyalakan ulang oleh Velopack padahal paketnya masih menunggu = pemasangan gagal (`UpdateGate.FailedApplyVersion`). Versi itu tidak dicoba lagi selama proses ini hidup — tiap percobaan mematikan agen dan menampilkan jendela kemajuan Velopack. Dicoba lagi saat agen dinyalakan berikutnya (masuk Windows berikutnya); versi lain yang terunduh kemudian tidak ikut tertahan |
+  | Sumber pembaruan masih menawarkan versi itu | pemeriksaan terakhir yang berhasil. Bila sumber tidak lagi menawarkan versi di atas versi terpasang (rilis ditarik), paket terunduh dibuang dari `packages\`; bila berkasnya tidak bisa dibuang, versinya ditahan selama proses ini hidup |
   | Tidak sedang memeriksa/mengunduh | bendera di `Updater` (unduhan juga menulis ulang `Update.exe`) |
   | Pasang Otomatis driver tidak berjalan | `PrinterSetup.IsRunning()` |
-  | Agen menganggur 10 menit (tanpa cetak / Pasang Otomatis) | hanya pemeriksaan berkala; saat baru menyala tidak menunggu |
-  | Tidak ada program LAIN yang hidup dari folder pemasangan | daftar proses Windows (`InstallFolderProcesses.vb`): jalur exe tiap proses dibandingkan dengan folder pemasangan; agen sendiri dikecualikan lewat nomor prosesnya; folder pemasangan diseragamkan dulu ke bentuk jalur daftar proses (`UpdateGate.AlignInstallFolder`) supaya agen selalu mengenali dirinya. Daftar tidak terbaca = tidak memasang. Saat baru menyala diperiksa ulang paling lama 3 detik: peluncur Velopack (ikon → `Update.exe start`) masih hidup sesaat |
-  | Saat baru menyala: bukan dinyalakan ulang oleh Velopack | kait `OnRestarted`. Velopack menyalakan ulang agen juga bila pemasangan gagal; tanpa syarat ini agen berputar. Percobaan berikutnya lewat pemeriksaan berkala |
+  | Agen menganggur 10 menit (tanpa cetak / Pasang Otomatis) | hanya pemeriksaan berkala; saat baru menyala tidak menunggu. Diukur dengan penghitung waktu tetap (`Stopwatch`), bukan jam dinding: mengubah jam Windows tidak mengubah hitungan. Komputer yang baru bangun dari tidur (detak pemeriksaan terlambat 3 menit atau lebih) dihitung mulai menganggur dari saat bangun |
+  | Tidak ada program LAIN yang hidup dari folder pemasangan | daftar proses Windows (`InstallFolderProcesses.ScanFolder`): jalur exe tiap proses dibandingkan dengan folder pemasangan; agen sendiri dikecualikan lewat nomor prosesnya; folder pemasangan diseragamkan dulu ke bentuk jalur daftar proses (`UpdateGate.AlignInstallFolder`) supaya agen selalu mengenali dirinya. Daftar hanya dibaca bila semua syarat lain sudah terpenuhi (`UpdateGate.NeedsProcessScan`), bukan tiap menit. Saat baru menyala diperiksa ulang paling lama 3 detik: peluncur Velopack (ikon → `Update.exe start`) masih hidup sesaat |
+  | Daftar proses terbaca | pemeriksaan berkala: tidak terbaca (atau agen tidak mengenali dirinya di daftar) = tidak memasang. **Saat baru menyala** daftar yang tidak terbaca TIDAK menahan pemasangan selama tidak ada program lain yang terlihat — sama dengan agen 1.5.1 saat menyala. Alasannya: pasang otomatis bawaan Velopack sudah dimatikan, jadi komputer yang daftar prosesnya selalu gagal dibaca akan berhenti memperbarui diri selamanya dan hanya tertolong `Setup.exe` |
 
 - Pasang otomatis bawaan Velopack saat program dinyalakan **dimatikan** (`SetAutoApplyOnStartup(False)` di `Program.Main`).
   Bawaannya menyala dan berjalan sebelum pemeriksaan agen kedua, sehingga exe agen mana pun yang dinyalakan akan memasang.
   Jangan dicabut, dan jangan menambah panggilan `ApplyUpdatesAndRestart` / `WaitExitThenApplyUpdates` di tempat lain.
+  Program lain yang kelak ikut di paket (`pack.ps1 -ExtraProjects`) tidak memakai `VelopackApp`. Keduanya dijaga langkah CI
+  "Satu pintu pasang pembaruan", yang memindai semua berkas `.vb` di bawah `src\`.
 - Versi 1.1.0 sampai 1.5.1 memanggil `WaitExitThenApplyUpdates` langsung sesudah unduh. Menurut kode Velopack 1.2.0,
   `Update.exe` menunggu proses agen paling lama 60 detik lalu tetap memasang, jadi pembaruan terpasang kira-kira semenit
   sesudah terunduh, bukan sesudah 10 menit menganggur. Pengamatannya di mesin uji = butir DA-02 papan.
-- Jejak: baris `Update: …` di `logs\agent-YYYYMMDD.log` (alasan belum memasang ditulis tiap kali alasannya berubah, hanya
-  nama berkas exe), dan catatan Velopack di `%LOCALAPPDATA%\velopack\velopack_GamaPrintAgent.log`.
+- **Rilis yang ditarik.** Sejak 1.6.0 jarak terunduh ke terpasang bisa berjam-jam. Menandai rilis pre-release lagi
+  menahan komputer yang belum mengunduh, dan komputer yang sudah mengunduh membuang paketnya pada pemeriksaan berikutnya
+  (paling lama 6 jam). Yang TIDAK tertahan: komputer yang agennya dinyalakan lagi sebelum pemeriksaan itu (memasang saat
+  menyala), dan komputer yang sudah memasang. Obat yang pasti tetap rilis bernomor lebih tinggi (`docs/RELEASE.md`).
+- Jejak: baris `HH:mm:ss Update: …` di `logs\agent-YYYYMMDD.log` (alasan belum memasang ditulis tiap kali alasannya
+  berubah, hanya nama berkas exe; galat yang menetap ditulis sekali), dan catatan Velopack di
+  `%LOCALAPPDATA%\velopack\velopack_GamaPrintAgent.log`.
 
 **Alamat pembaruan uji** (DA-08 b): variabel lingkungan `GAMA_AGENT_UPDATE_URL` mengalihkan sumber pembaruan dari GitHub
 Releases ke alamat itu (Velopack `SimpleWebSource`: `releases.win.json` + berkas `.nupkg` di alamat yang sama). Diterima
 HANYA bila alamatnya `http`/`https` dengan host persis `localhost`, `127.0.0.1`, atau `[::1]` — pola yang sama dengan
-`GAMA_AGENT_CATALOG_URL`. Nilai lain diabaikan (sumber tetap GitHub Releases) dan dicatat di log tanpa menulis nilainya.
+`GAMA_AGENT_CATALOG_URL`. Diperiksa tiga lapis (`UpdateGate.ResolveUpdateUrlOverride`): teks mentahnya (tanpa `@`, tanpa
+`\`, hanya huruf ASCII, berawalan skema + host persis), hasil pengurai alamat, dan bentuk baku yang diserahkan ke
+Velopack. Bentuk lain dari alamat yang sama (`127.1`, `2130706433`, `[0:0:0:0:0:0:0:1]`, `localhost.`) ditolak. Nilai
+yang ditolak diabaikan (sumber tetap GitHub Releases) dan dicatat di log tanpa menulis nilainya.
 Dibaca sekali saat agen menyala. Cara pakai di mesin uji: sajikan isi folder paket uji (§CI) dengan server berkas statis
 di komputer itu sendiri, isi variabelnya, lalu nyalakan ulang agen. Komputer toko tidak bisa diarahkan ke server lain
 lewat variabel ini.
 
 ## CI
 
-`.github/workflows/ci.yml` (windows-latest, tiap push/PR): grep larangan uninstall driver (aturan mutlak 2) → `dotnet build`
-Release → `ci/smoke.ps1`: jalankan exe sebagai proses latar, tunggu `:9111`, periksa bentuk `/health` (versi = `<Version>`),
+`.github/workflows/ci.yml` (windows-latest, tiap push/PR): grep larangan uninstall driver (aturan mutlak 2) dan satu pintu
+pasang pembaruan → `dotnet build` Release → `ci/SchemaGateTests` (.NET 8) → `ci/UpdateGateNet48Tests` (syarat pasang
+pembaruan di .NET Framework 4.8, runtime agen) → `ci/smoke.ps1`: jalankan exe sebagai proses latar, tunggu `:9111`, periksa bentuk `/health` (versi = `<Version>`),
 `/printers`, `/setup/status`, `/print/test`, katalog uji (sah/diubah/rusak), lalu putar 17 fixture ke `POST /print` dengan
 `printers.json` yang memetakan semua peran ke printer virtual "Generic / Text Only" berport berkas (tanpa dialog); 1.2.0
 menambah: `waiting_printer`/`WAITING_CABLE` + `/setup/cancel` (resep uji `TEST-LABEL`), auto-map dua tahap conflict/applied

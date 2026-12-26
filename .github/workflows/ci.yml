@@ -21,19 +21,30 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
+      # Kedua pemindaian di bawah mencakup SEMUA berkas .vb di bawah src\ (bukan hanya proyek agen):
+      # pack.ps1 -ExtraProjects memasukkan exe proyek lain ke paket yang sama (DA-09).
       - name: Larangan uninstall driver (aturan mutlak 2) — hanya boleh muncul di komentar
         shell: pwsh
         run: |
-          $hits = Select-String -Path src/SpikeTransport/*.vb -Pattern '/s /uninstall|printui|Remove-Printer|/dl ' |
+          $sources = Get-ChildItem src -Recurse -Filter *.vb | Where-Object { $_.FullName -notmatch '[\\/](bin|obj)[\\/]' }
+          $hits = $sources | Select-String -Pattern '/s /uninstall|printui|Remove-Printer|/dl ' |
                   Where-Object { $_.Line.TrimStart() -notmatch "^'" }
           if ($hits) { $hits | ForEach-Object { Write-Host $_ }; throw "jalur kode uninstall/hapus printer ditemukan" }
       - name: Satu pintu pasang pembaruan (DA-04) — hanya Updater.TryApplyWhenSafe yang boleh memasang
         shell: pwsh
         run: |
-          $calls = @(Select-String -Path src/SpikeTransport/*.vb -Pattern 'ApplyUpdatesAndRestart|ApplyUpdatesAndExit|WaitExitThenApplyUpdates|UpdateExe\.Apply' |
+          $sources = Get-ChildItem src -Recurse -Filter *.vb | Where-Object { $_.FullName -notmatch '[\\/](bin|obj)[\\/]' }
+          if (@($sources).Count -lt 10) { throw "pemindaian src tidak menemukan berkas .vb" }
+          $updater = (Resolve-Path src/SpikeTransport/Updater.vb).Path
+          $program = (Resolve-Path src/SpikeTransport/Program.vb).Path
+          $calls = @($sources | Select-String -Pattern 'ApplyUpdatesAndRestart|ApplyUpdatesAndExit|WaitExitThenApplyUpdates|UpdateExe\.Apply' |
                      Where-Object { $_.Line.TrimStart() -notmatch "^'" })
-          $outside = @($calls | Where-Object { $_.Filename -ne 'Updater.vb' })
-          if ($outside.Count -gt 0 -or $calls.Count -ne 1) { $calls | ForEach-Object { Write-Host $_ }; throw "panggilan pasang pembaruan harus tepat satu, di Updater.vb" }
+          $outside = @($calls | Where-Object { $_.Path -ne $updater })
+          if ($outside.Count -gt 0 -or $calls.Count -ne 1) { $calls | ForEach-Object { Write-Host $_ }; throw "panggilan pasang pembaruan harus tepat satu, di src/SpikeTransport/Updater.vb" }
+          # Hanya program utama (agen) yang menjalankan siklus hidup Velopack; exe lain di paket tidak (DA-04 b).
+          $lifecycle = @($sources | Select-String -Pattern 'VelopackApp' | Where-Object { $_.Line.TrimStart() -notmatch "^'" })
+          $elsewhere = @($lifecycle | Where-Object { $_.Path -ne $program })
+          if ($elsewhere.Count -gt 0 -or $lifecycle.Count -lt 1) { $lifecycle | ForEach-Object { Write-Host $_ }; throw "VelopackApp hanya boleh dipakai di src/SpikeTransport/Program.vb" }
           $off = @(Select-String -Path src/SpikeTransport/Program.vb -Pattern 'SetAutoApplyOnStartup\(False\)' |
                    Where-Object { $_.Line.TrimStart() -notmatch "^'" })
           if ($off.Count -ne 1) { throw "SetAutoApplyOnStartup(False) harus ada tepat sekali di Program.vb" }
@@ -41,6 +52,10 @@ jobs:
         run: dotnet build src/SpikeTransport/SpikeTransport.vbproj -c Release --nologo
       - name: Gerbang schema v1/v2 tanpa printer
         run: dotnet run --project ci/SchemaGateTests/SchemaGateTests.vbproj -c Release -- fixtures
+      # Uji syarat pasang yang sama, di runtime agen: pengurai alamat (System.Uri) dan pembacaan jalur
+      # proses .NET Framework 4.8 berbeda dari .NET 8 yang menjalankan langkah di atas.
+      - name: Syarat pasang pembaruan di .NET Framework 4.8 (runtime agen)
+        run: dotnet run --project ci/UpdateGateNet48Tests/UpdateGateNet48Tests.vbproj -c Release
       - name: Smoke (listener :9111, bentuk endpoint, 17 fixtures ke printer virtual)
         shell: pwsh
         run: ./ci/smoke.ps1 -Exe (Resolve-Path src/SpikeTransport/bin/Release/net48/GamaPrintAgent.SpikeTransport.exe)
