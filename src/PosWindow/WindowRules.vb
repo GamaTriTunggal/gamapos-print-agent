@@ -6,8 +6,11 @@
 ' bagaimana setelan uji dibaca. Karena itu teruji di ci/SchemaGateTests (.NET 8) dan
 ' ci/UpdateGateNet48Tests (.NET Framework 4.8, runtime jendela) — berbagi berkas, pola UpdateGate.vb.
 '
-' Jendela PERCOBAAN: alamat bawaannya staging. Alamat produksi sengaja tidak ditulis di proyek ini
-' (dijaga langkah CI); cara build rilis menunjuk produksi ditetapkan di DA-30.
+' Jendela PERCOBAAN: alamat bawaannya staging, dan halaman utamanya hanya host staging itu, halaman
+' depan gamapos.id, dan halaman bayar. Subdomain gamapos.id lain — termasuk host produksi — bukan
+' halaman jendela percobaan (pagar papan: dari mesin uji tidak pernah masuk produksi). Alamat
+' produksi sengaja tidak ditulis di proyek ini (dijaga langkah CI); cara build rilis menunjuk
+' produksi ditetapkan di DA-30.
 Option Strict On
 Option Explicit On
 
@@ -38,8 +41,8 @@ End Enum
 ' Hasil membaca alamat awal dari setelan uji.
 Friend Enum StartUrlOverride
     NotSet          ' tidak diisi → alamat bawaan
-    Accepted        ' https://*.gamapos.id
-    Rejected        ' terisi tetapi bukan https://*.gamapos.id → diabaikan
+    Accepted        ' https ke host yang boleh menjadi halaman utama jendela (IsMainHost)
+    Rejected        ' terisi tetapi bukan alamat seperti itu → diabaikan
 End Enum
 
 ' Tindakan sesudah satu proses WebView2 berakhir tak terduga.
@@ -70,13 +73,24 @@ End Class
 
 Friend Module WindowRules
 
-    ' Jendela percobaan (Tahap 2): judul jendela selalu menyebut host yang dibuka.
+    ' Jendela percobaan (Tahap 2): judul jendela selalu menyebut host halaman yang sedang tampil, dan
+    ' halaman utama dibatasi IsMainHostAllowed(…, True).
     Friend Const TrialBuild As Boolean = True
 
     ' Alamat bawaan jendela PERCOBAAN. Pagar papan: dari mesin uji tidak pernah masuk produksi.
     Friend Const DefaultStartUrl As String = "https://staging.gamapos.id/"
 
+    ' Host alamat bawaan di atas (uji menjaga keduanya tetap sama).
+    Friend Const DefaultStartHost As String = "staging.gamapos.id"
+
     Friend Const BaseDomain As String = "gamapos.id"
+
+    ' Pengenal taskbar Windows (AppUserModelID) proses jendela = pengenal yang ditulis Velopack pada
+    ' pintasan paket (`shortcutAumid` di nuspec: "velopack." + pengenal paket) dan dipasang agen lewat
+    ' VelopackApp.Run. Dengan pengenal yang sama, tombol taskbar jendela menyatu dengan pintasan
+    ' GamaPOS, dan pin yang dibuat dari tombol itu menunjuk pintasan (exe agen), bukan exe jendela.
+    ' Dijaga ci/test-package.ps1 (isi nuspec) dan uji aturan jendela.
+    Friend Const TaskbarAppId As String = "velopack.GamaPrintAgent"
 
     ' Tanda aplikasi di belakang pengenal browser (User-Agent): "<bawaan WebView2> GamaPOSDesktop/1.6.0".
     ' Tidak boleh memuat "Mobi" (server menganggapnya HP); kata "Windows" berasal dari pengenal bawaan.
@@ -122,6 +136,22 @@ Friend Module WindowRules
 
     Friend Function IsGamaposHost(host As String) As Boolean
         Return IsHostInDomain(host, BaseDomain)
+    End Function
+
+    ' Host yang boleh menjadi halaman utama jendela (di luar halaman bayar).
+    '   percobaan : HANYA host alamat bawaan (staging) dan gamapos.id persis (halaman depan,
+    '               ketentuan). Subdomain lain, termasuk host produksi, ditolak di sini; tautan ke
+    '               sana dibuka di browser biasa seperti alamat luar (ClassifyNavigation).
+    '   rilis     : gamapos.id dan semua subdomainnya (tabel "Setelan jendela" papan; DA-30).
+    Friend Function IsMainHostAllowed(host As String, trial As Boolean) As Boolean
+        If Not IsGamaposHost(host) Then Return False
+        If Not trial Then Return True
+        Return String.Equals(host, BaseDomain, StringComparison.OrdinalIgnoreCase) OrElse
+               String.Equals(host, DefaultStartHost, StringComparison.OrdinalIgnoreCase)
+    End Function
+
+    Friend Function IsMainHost(host As String) As Boolean
+        Return IsMainHostAllowed(host, TrialBuild)
     End Function
 
     Friend Function IsPaymentHost(host As String) As Boolean
@@ -195,11 +225,12 @@ Friend Module WindowRules
         Return u
     End Function
 
-    ' Alamat https ke GamaPOS atau ke halaman bayar yang terdaftar: boleh menjadi halaman utama jendela.
+    ' Alamat https ke host halaman utama (IsMainHost) atau ke halaman bayar yang terdaftar: boleh
+    ' menjadi halaman utama jendela.
     Friend Function IsAllowedTopLevel(address As String) As Boolean
         Dim u As Uri = ParseHttpsAddress(address)
         If u Is Nothing Then Return False
-        Return IsGamaposHost(u.Host) OrElse IsPaymentHost(u.Host)
+        Return IsMainHost(u.Host) OrElse IsPaymentHost(u.Host)
     End Function
 
     Private Function SchemeOf(address As String) As String
@@ -242,9 +273,10 @@ Friend Module WindowRules
         Return canonical
     End Function
 
-    ' DA-16: halaman utama jendela dikunci. https ke GamaPOS / halaman bayar terdaftar → dimuat.
-    ' Alamat web lain → dibuka di browser biasa, jendela tetap di halamannya. mailto:/tel: tidak
-    ' dibatalkan (WebView2 sendiri yang bertanya sebelum menyerahkannya ke Windows). Selain itu ditolak.
+    ' DA-16: halaman utama jendela dikunci. https ke host halaman utama / halaman bayar terdaftar →
+    ' dimuat. Alamat web lain (di jendela percobaan juga subdomain gamapos.id lain) → dibuka di browser
+    ' biasa, jendela tetap di halamannya. mailto:/tel: tidak dibatalkan (WebView2 sendiri yang bertanya
+    ' sebelum menyerahkannya ke Windows). Selain itu ditolak.
     Friend Function ClassifyNavigation(address As String) As NavigationAction
         If String.IsNullOrWhiteSpace(address) Then Return NavigationAction.Block
         Dim text As String = address.Trim()
@@ -277,10 +309,11 @@ Friend Module WindowRules
 
     ' DA-15: izin ke layanan di komputer ini sendiri (agen cetak) dijawab "boleh" HANYA untuk asal
     ' https://<host utama jendela>. Subdomain gamapos.id lain, halaman bayar, dan jenis izin lain
-    ' (kamera, lokasi, perangkat jaringan lokal, ...) tidak dijawab.
+    ' (kamera, lokasi, perangkat jaringan lokal, ...) tidak dijawab. Host utama yang bukan host
+    ' halaman utama (di jendela percobaan: host produksi) tidak pernah dijawab.
     Friend Function DecidePermission(permissionKind As String, origin As String, primaryHost As String) As PermissionAnswer
         If Not String.Equals(permissionKind, LoopbackPermissionKind, StringComparison.Ordinal) Then Return PermissionAnswer.LeaveDefault
-        If String.IsNullOrEmpty(primaryHost) OrElse Not IsGamaposHost(primaryHost) Then Return PermissionAnswer.LeaveDefault
+        If String.IsNullOrEmpty(primaryHost) OrElse Not IsMainHost(primaryHost) Then Return PermissionAnswer.LeaveDefault
         Dim u As Uri = ParseHttpsAddress(origin)
         If u Is Nothing Then Return PermissionAnswer.LeaveDefault
         If Not String.Equals(u.Host, primaryHost, StringComparison.OrdinalIgnoreCase) Then Return PermissionAnswer.LeaveDefault
@@ -296,7 +329,8 @@ Friend Module WindowRules
 
     ' Isi berkas setelan uji: baris "nama=nilai"; baris kosong dan baris berawalan "#" dilewati; nama
     ' yang tidak dikenal diabaikan. `text` Nothing = berkasnya tidak ada.
-    '   start_url=https://staging.gamapos.id/        alamat awal (hanya https://*.gamapos.id)
+    '   start_url=https://staging.gamapos.id/        alamat awal (hanya https ke host halaman utama:
+    '                                                jendela percobaan = staging dan gamapos.id saja)
     '   simulate_missing_webview2=1                  tiru komputer tanpa WebView2 (DA-25)
     '   local_network_checks=1                       nyalakan pemeriksaan jaringan lokal WebView2 (DA-15)
     '   devtools=1                                   alat pengembang, untuk memeriksa halaman saat uji
@@ -321,19 +355,22 @@ Friend Module WindowRules
         Return settings
     End Function
 
-    ' Alamat awal dari setelan uji: diterima HANYA bila https ke gamapos.id atau subdomainnya (bukan
-    ' halaman bayar, bukan alamat lain). Tiga lapis seperti UpdateGate.ResolveUpdateUrlOverride: teks
-    ' mentah, hasil pengurai, lalu bentuk baku yang akan dibuka diperiksa lagi.
+    ' Alamat awal dari setelan uji: diterima HANYA bila https ke host halaman utama (IsMainHost; bukan
+    ' halaman bayar, bukan alamat lain). Di jendela percobaan itu berarti staging atau gamapos.id:
+    ' alamat produksi DITOLAK, jadi paket percobaan tidak bisa dijadikan aplikasi produksi lewat
+    ' berkas setelan. Alamat di luar gamapos.id ditolak di build mana pun. Tiga lapis seperti
+    ' UpdateGate.ResolveUpdateUrlOverride: teks mentah, hasil pengurai, lalu bentuk baku yang akan
+    ' dibuka diperiksa lagi.
     Friend Function ResolveStartUrl(raw As String, ByRef url As String) As StartUrlOverride
         url = Nothing
         If String.IsNullOrWhiteSpace(raw) Then Return StartUrlOverride.NotSet
         ' Lebih ketat daripada alamat navigasi: "@" dan "\" tidak boleh ada di mana pun.
         If raw.IndexOf("@"c) >= 0 OrElse raw.IndexOf("\"c) >= 0 Then Return StartUrlOverride.Rejected
         Dim u As Uri = ParseHttpsAddress(raw)
-        If u Is Nothing OrElse Not IsGamaposHost(u.Host) Then Return StartUrlOverride.Rejected
+        If u Is Nothing OrElse Not IsMainHost(u.Host) Then Return StartUrlOverride.Rejected
         Dim canonical As String = u.AbsoluteUri
         Dim again As Uri = ParseHttpsAddress(canonical)
-        If again Is Nothing OrElse Not IsGamaposHost(again.Host) OrElse
+        If again Is Nothing OrElse Not IsMainHost(again.Host) OrElse
            Not String.Equals(again.Host, u.Host, StringComparison.OrdinalIgnoreCase) Then Return StartUrlOverride.Rejected
         If Not canonical.StartsWith("https://" & again.Host.ToLowerInvariant() & "/", StringComparison.Ordinal) Then Return StartUrlOverride.Rejected
         url = canonical
@@ -375,9 +412,35 @@ Friend Module WindowRules
         Return baseText & " " & suffix
     End Function
 
-    ' Judul jendela. Di jendela percobaan dan bila berkas setelan uji ada, host yang dibuka selalu
-    ' tampil, supaya potret layar menunjukkan jendela itu membuka apa.
-    Friend Function BuildWindowTitle(documentTitle As String, primaryHost As String, testSettingsPresent As Boolean,
+    ' Teks pengganti host di judul bila halaman yang tampil bukan alamat https biasa.
+    Friend Const UnknownHostLabel As String = "alamat lain"
+
+    Private Function HostOfAddress(address As String) As String
+        If address Is Nothing Then Return ""
+        Dim text As String = address.Trim()
+        If text.StartsWith("blob:", StringComparison.OrdinalIgnoreCase) Then text = text.Substring(5)
+        Dim u As Uri = ParseHttpsAddress(text)
+        If u Is Nothing Then Return ""
+        Return u.Host.ToLowerInvariant()
+    End Function
+
+    ' Host yang ditulis di judul jendela: host halaman yang SEDANG tampil (CoreWebView2.Source), bukan
+    ' host alamat awal — potret layar bukti harus menunjukkan halaman mana yang terlihat. Selagi belum
+    ' ada halaman (komponen baru dibuat, "about:blank"): host alamat yang sedang dibuka jendela itu.
+    ' Halaman yang alamatnya bukan https biasa tidak diberi nama host mana pun.
+    Friend Function TitleHost(currentAddress As String, pendingAddress As String) As String
+        Dim current As String = If(currentAddress, "").Trim()
+        If current.Length = 0 OrElse current.StartsWith("about:", StringComparison.OrdinalIgnoreCase) Then
+            Return HostOfAddress(pendingAddress)
+        End If
+        Dim host As String = HostOfAddress(current)
+        If host = "" Then Return UnknownHostLabel
+        Return host
+    End Function
+
+    ' Judul jendela. Di jendela percobaan dan bila berkas setelan uji ada, host halaman yang tampil
+    ' (TitleHost) selalu ditulis, supaya potret layar menunjukkan jendela itu sedang menampilkan apa.
+    Friend Function BuildWindowTitle(documentTitle As String, shownHost As String, testSettingsPresent As Boolean,
                                      overrideResult As StartUrlOverride) As String
         Dim page As New StringBuilder()
         For Each c As Char In If(documentTitle, "")
@@ -398,7 +461,7 @@ Friend Module WindowRules
         End If
         Dim app As String = "GamaPOS"
         If TrialBuild OrElse testSettingsPresent Then
-            app &= If(TrialBuild, " percobaan", " uji") & ": " & If(primaryHost, "")
+            app &= If(TrialBuild, " percobaan", " uji") & ": " & If(shownHost, "")
             If overrideResult = StartUrlOverride.Rejected Then app &= " (alamat uji ditolak)"
         End If
         If title = "" Then Return app

@@ -16,9 +16,12 @@ Imports System.Runtime.InteropServices
 Module WindowRulesTests
 
     Private Const Staging As String = "staging.gamapos.id"
+    ' Host produksi: hanya ditulis di uji ini, untuk membuktikan jendela percobaan menolaknya.
+    Private Const Production As String = "app.gamapos.id"
 
     Friend Sub Run()
         CheckHosts()
+        CheckMainHosts()
         CheckNavigation()
         CheckNewWindow()
         CheckExternalAddress()
@@ -30,7 +33,7 @@ Module WindowRulesTests
         CheckCartQuestion()
         CheckRecovery()
         Console.WriteLine("Window rules (DA-10/15/16/17/22/23) on " & RuntimeInformation.FrameworkDescription &
-                          ": address lock, new-tab links, loopback permission for the primary host only, test settings, staging-only default, user agent token, cart question and process recovery passed (no window, no WebView2).")
+                          ": address lock, trial fence (production host is not a window page, not a start address, never the primary host), title shows the shown page's host, new-tab links, loopback permission for the primary host only, test settings, staging-only default, user agent token, taskbar id, cart question and process recovery passed (no window, no WebView2).")
     End Sub
 
     Private Sub Fail(message As String)
@@ -54,6 +57,29 @@ Module WindowRulesTests
         Next
     End Sub
 
+    ' Pagar papan "dari mesin uji tidak pernah masuk produksi": di jendela PERCOBAAN yang boleh menjadi
+    ' halaman utama hanya host alamat bawaan (staging) dan gamapos.id persis. Aturan "gamapos.id dan
+    ' semua subdomainnya" disimpan untuk build rilis (DA-30) dan dikunci di sini juga.
+    Private Sub CheckMainHosts()
+        If Not TrialBuild Then Fail("Uji ini untuk jendela percobaan; versi rilis diatur di DA-30.")
+        If DefaultStartUrl <> "https://" & DefaultStartHost & "/" OrElse DefaultStartHost <> Staging Then Fail("Host alamat bawaan tidak sama dengan alamat bawaan.")
+        For Each host In {Staging, "STAGING.GAMAPOS.ID", "gamapos.id", "GamaPOS.id"}
+            If Not IsMainHostAllowed(host, True) OrElse Not IsMainHost(host) Then Fail("Host halaman utama jendela percobaan ditolak: " & host)
+        Next
+        For Each host In {Production, "APP.GAMAPOS.ID", "daftar.gamapos.id", "wa.gamapos.id", "x.staging.gamapos.id", "a.b.gamapos.id",
+                          "staging.gamapos.id.evil.example", "evilgamapos.id", "midtrans.com", "app.sandbox.midtrans.com", "localhost", ""}
+            If IsMainHostAllowed(host, True) OrElse IsMainHost(host) Then Fail("Host ini bukan halaman utama jendela percobaan: " & host)
+        Next
+        If IsMainHostAllowed(Nothing, True) OrElse IsMainHostAllowed(Nothing, False) Then Fail("Host kosong diterima sebagai halaman utama.")
+        ' Build rilis: gamapos.id dan semua subdomainnya; di luar itu tetap ditolak.
+        For Each host In {Staging, "gamapos.id", Production, "daftar.gamapos.id", "a.b.gamapos.id"}
+            If Not IsMainHostAllowed(host, False) Then Fail("Aturan build rilis menolak host GamaPOS: " & host)
+        Next
+        For Each host In {"evilgamapos.id", "gamapos.id.evil.example", "midtrans.com", "localhost", ""}
+            If IsMainHostAllowed(host, False) Then Fail("Aturan build rilis menerima host di luar GamaPOS: " & host)
+        Next
+    End Sub
+
     Private Sub CheckNavigation()
         Dim cases As (Address As String, Expected As NavigationAction)() = {
             ("https://staging.gamapos.id/", NavigationAction.Allow),
@@ -64,7 +90,7 @@ Module WindowRulesTests
             ("https://staging.gamapos.id/login?email=kasir@toko.example", NavigationAction.Allow),
             ("https://staging.gamapos.id/cari?q=a\b", NavigationAction.Allow),
             ("https://gamapos.id/ketentuan", NavigationAction.Allow),
-            ("https://app.gamapos.id/login", NavigationAction.Allow),
+            ("https://gamapos.id/", NavigationAction.Allow),
             ("https://app.sandbox.midtrans.com/snap/v4/redirection/abc", NavigationAction.Allow),
             ("https://api.sandbox.midtrans.com/v2/token/rba/redirect/abc", NavigationAction.Allow),
             ("https://app.midtrans.com/snap/v4/redirection/abc", NavigationAction.Allow),
@@ -75,6 +101,11 @@ Module WindowRulesTests
             ("tel:+62811000000", NavigationAction.Allow),
             ("http://staging.gamapos.id/", NavigationAction.OpenExternal),
             ("https://staging.gamapos.id:8443/", NavigationAction.OpenExternal),
+            ("https://" & Production & "/login", NavigationAction.OpenExternal),
+            ("https://" & Production & "/user-account/create?src=web-nav", NavigationAction.OpenExternal),
+            ("HTTPS://APP.GAMAPOS.ID/", NavigationAction.OpenExternal),
+            ("https://daftar.gamapos.id/", NavigationAction.OpenExternal),
+            ("https://x.staging.gamapos.id/", NavigationAction.OpenExternal),
             ("https://evil.example/", NavigationAction.OpenExternal),
             ("https://gamapos.id.evil.example/", NavigationAction.OpenExternal),
             ("https://evilgamapos.id/", NavigationAction.OpenExternal),
@@ -93,6 +124,7 @@ Module WindowRulesTests
             ("data:text/html,<b>x</b>", NavigationAction.Block),
             ("javascript:alert(1)", NavigationAction.Block),
             ("blob:https://evil.example/5f0c1d2e", NavigationAction.Block),
+            ("blob:https://" & Production & "/5f0c1d2e", NavigationAction.Block),
             ("blob:null/5f0c1d2e", NavigationAction.Block),
             ("ftp://staging.gamapos.id/", NavigationAction.Block),
             ("ms-settings:printers", NavigationAction.Block),
@@ -104,10 +136,15 @@ Module WindowRulesTests
             If actual <> scenario.Expected Then Fail("Navigasi '" & scenario.Address & "': " & actual.ToString() & " != " & scenario.Expected.ToString())
         Next
         If ClassifyNavigation(Nothing) <> NavigationAction.Block Then Fail("Navigasi tanpa alamat tidak ditolak.")
-        ' Yang boleh menjadi halaman utama hanya https ke GamaPOS atau ke halaman bayar terdaftar.
+        ' Yang boleh menjadi halaman utama hanya https ke host halaman utama atau ke halaman bayar terdaftar.
         If IsAllowedTopLevel("https://evil.example/") OrElse IsAllowedTopLevel("http://staging.gamapos.id/") OrElse
            IsAllowedTopLevel("about:blank") OrElse IsAllowedTopLevel(Nothing) OrElse
            Not IsAllowedTopLevel("https://staging.gamapos.id/x") Then Fail("IsAllowedTopLevel salah.")
+        ' Jendela percobaan: halaman produksi tidak pernah menjadi halaman jendela, juga bukan halaman
+        ' yang dibuka lagi sesudah pemulihan (PosForm memakai fungsi yang sama untuk alamat terakhir).
+        If IsAllowedTopLevel("https://" & Production & "/") OrElse IsAllowedTopLevel("https://" & Production & "/pos/cashier") Then
+            Fail("Halaman produksi boleh menjadi halaman jendela percobaan.")
+        End If
         If PaymentHostSuffixes.Length <> 1 OrElse PaymentHostSuffixes(0) <> "midtrans.com" Then
             Fail("Daftar halaman bayar berubah: sesuaikan uji ini bersama catatan DA-17.")
         End If
@@ -117,6 +154,10 @@ Module WindowRulesTests
         Dim cases As (Address As String, UserInitiated As Boolean, Expected As NewWindowAction)() = {
             ("https://staging.gamapos.id/master-item", True, NewWindowAction.OpenInside),
             ("https://gamapos.id/ketentuan", True, NewWindowAction.OpenInside),
+            ("https://" & Production & "/login", True, NewWindowAction.OpenExternal),
+            ("https://daftar.gamapos.id/", True, NewWindowAction.OpenExternal),
+            ("blob:https://" & Production & "/5f0c1d2e", True, NewWindowAction.Block),
+            ("https://" & Production & "/login", False, NewWindowAction.Block),
             ("https://app.sandbox.midtrans.com/snap/v4/redirection/abc", True, NewWindowAction.OpenInside),
             ("blob:https://staging.gamapos.id/5f0c1d2e", True, NewWindowAction.OpenInside),
             ("https://wa.me/62811000000", True, NewWindowAction.OpenExternal),
@@ -157,7 +198,9 @@ Module WindowRulesTests
             ("LoopbackNetwork", "https://staging.gamapos.id/", Staging, PermissionAnswer.Allow),
             ("LoopbackNetwork", "https://staging.gamapos.id", Staging, PermissionAnswer.Allow),
             ("LoopbackNetwork", "https://STAGING.gamapos.id/", Staging, PermissionAnswer.Allow),
-            ("LoopbackNetwork", "https://app.gamapos.id/", "app.gamapos.id", PermissionAnswer.Allow),
+            ("LoopbackNetwork", "https://gamapos.id/", "gamapos.id", PermissionAnswer.Allow),
+            ("LoopbackNetwork", "https://app.gamapos.id/", Production, PermissionAnswer.LeaveDefault),
+            ("LoopbackNetwork", "https://daftar.gamapos.id/", "daftar.gamapos.id", PermissionAnswer.LeaveDefault),
             ("LoopbackNetwork", "https://gamapos.id/", Staging, PermissionAnswer.LeaveDefault),
             ("LoopbackNetwork", "https://app.gamapos.id/", Staging, PermissionAnswer.LeaveDefault),
             ("LoopbackNetwork", "https://x.staging.gamapos.id/", Staging, PermissionAnswer.LeaveDefault),
@@ -238,11 +281,16 @@ Module WindowRulesTests
             ("HTTPS://Staging.GamaPOS.id/login", "https://staging.gamapos.id/login"),
             ("https://staging.gamapos.id:443/x?a=b", "https://staging.gamapos.id/x?a=b"),
             ("https://gamapos.id/", "https://gamapos.id/"),
-            ("https://app.gamapos.id/", "https://app.gamapos.id/")}
+            ("https://GamaPOS.id/ketentuan", "https://gamapos.id/ketentuan")}
         For Each scenario In accepted
             If ResolveStartUrl(scenario.Raw, url) <> StartUrlOverride.Accepted OrElse url <> scenario.Url Then
                 Fail("Alamat uji '" & scenario.Raw & "' harus diterima sebagai " & scenario.Url & ", hasil: " & If(url, "(ditolak)"))
             End If
+        Next
+        ' Jendela percobaan: alamat produksi dan subdomain gamapos.id lain DITOLAK sebagai alamat awal.
+        For Each raw In {"https://" & Production & "/", "https://" & Production, "https://" & Production & "/login", "HTTPS://APP.GAMAPOS.ID/",
+                         "https://" & Production & ":443/", "https://daftar.gamapos.id/", "https://wa.gamapos.id/", "https://x.staging.gamapos.id/"}
+            If ResolveStartUrl(raw, url) <> StartUrlOverride.Rejected OrElse url IsNot Nothing Then Fail("Alamat uji di luar staging harus ditolak jendela percobaan: " & raw)
         Next
         For Each raw In {"http://staging.gamapos.id/", "staging.gamapos.id", "//staging.gamapos.id/", "https://staging.gamapos.id.evil.example/",
                          "https://evilgamapos.id/", "https://gamapos.id./", "https://staging.gamapos.id:8443/", "https://kasir@staging.gamapos.id/",
@@ -264,10 +312,13 @@ Module WindowRulesTests
             Fail("Alamat uji yang diterima tidak dipakai.")
         End If
         ' Ditolak = alamat bawaan (staging) tetap dipakai, dan penolakannya terbaca untuk judul jendela.
-        Dim rejected As WindowStart = ResolveStart(ParseTestSettings("start_url=https://evil.example/"))
-        If rejected.Url <> DefaultStartUrl OrElse rejected.PrimaryHost <> Staging OrElse rejected.OverrideResult <> StartUrlOverride.Rejected Then
-            Fail("Alamat uji yang ditolak tidak kembali ke alamat bawaan.")
-        End If
+        ' Alamat produksi di berkas setelan tidak menjadikan produksi host utama (izin ke agen cetak).
+        For Each line In {"start_url=https://evil.example/", "start_url=https://" & Production & "/", "start_url=https://" & Production & "/pos/cashier"}
+            Dim rejected As WindowStart = ResolveStart(ParseTestSettings(line))
+            If rejected.Url <> DefaultStartUrl OrElse rejected.PrimaryHost <> Staging OrElse rejected.OverrideResult <> StartUrlOverride.Rejected Then
+                Fail("Alamat uji yang ditolak tidak kembali ke alamat bawaan: " & line)
+            End If
+        Next
     End Sub
 
     Private Sub CheckUserAgent()
@@ -308,6 +359,39 @@ Module WindowRulesTests
         If BuildWindowTitle("Tentang GamaPOS", Staging, False, StartUrlOverride.NotSet) <> "Tentang GamaPOS — GamaPOS percobaan: staging.gamapos.id" Then Fail("Judul halaman tanpa tanda pisah terpotong.")
         Dim longTitle As String = BuildWindowTitle(New String("x"c, 500) & vbCrLf, Staging, False, StartUrlOverride.NotSet)
         If longTitle.Length > 80 + 60 OrElse longTitle.IndexOf(vbCr) >= 0 OrElse longTitle.IndexOf(vbLf) >= 0 Then Fail("Judul panjang tidak dipotong.")
+
+        ' Host di judul = host halaman yang SEDANG tampil, bukan host alamat awal.
+        Dim shown As (Current As String, Pending As String, Expected As String)() = {
+            ("https://staging.gamapos.id/pos/cashier", "https://staging.gamapos.id/", Staging),
+            ("https://gamapos.id/ketentuan", "https://staging.gamapos.id/", "gamapos.id"),
+            ("https://GamaPOS.id/", "https://staging.gamapos.id/", "gamapos.id"),
+            ("https://app.sandbox.midtrans.com/snap/v4/redirection/abc", "https://staging.gamapos.id/", "app.sandbox.midtrans.com"),
+            ("https://" & Production & "/login", "https://staging.gamapos.id/", Production),
+            ("blob:https://staging.gamapos.id/5f0c1d2e", "https://gamapos.id/", Staging),
+            ("", "https://staging.gamapos.id/", Staging),
+            ("   ", "https://gamapos.id/ketentuan", "gamapos.id"),
+            ("about:blank", "https://staging.gamapos.id/pos/cashier", Staging),
+            ("about:blank#blocked", "blob:https://staging.gamapos.id/5f0c1d2e", Staging),
+            ("about:blank", "", ""),
+            ("", "about:blank", ""),
+            ("http://staging.gamapos.id/", "https://staging.gamapos.id/", UnknownHostLabel),
+            ("https://kasir@staging.gamapos.id/", "https://staging.gamapos.id/", UnknownHostLabel),
+            ("https://staging.gamapos.id:8443/", "https://staging.gamapos.id/", UnknownHostLabel),
+            ("edge://crashes", "https://staging.gamapos.id/", UnknownHostLabel),
+            ("data:text/html,x", "https://staging.gamapos.id/", UnknownHostLabel),
+            ("chrome-error://chromewebdata/", "https://staging.gamapos.id/", UnknownHostLabel)}
+        For Each scenario In shown
+            Dim actual As String = TitleHost(scenario.Current, scenario.Pending)
+            If actual <> scenario.Expected Then Fail("Host judul untuk '" & scenario.Current & "' (dibuka: '" & scenario.Pending & "'): '" & actual & "' != '" & scenario.Expected & "'")
+        Next
+        If TitleHost(Nothing, Nothing) <> "" OrElse TitleHost(Nothing, "https://staging.gamapos.id/") <> Staging Then Fail("Host judul tanpa alamat salah.")
+        If UnknownHostLabel <> "alamat lain" Then Fail("Teks host tidak dikenal berubah.")
+        ' Halaman gamapos.id di jendela kedua: judul tidak lagi menyebut staging.
+        If BuildWindowTitle("Ketentuan — GamaPOS", TitleHost("https://gamapos.id/ketentuan", DefaultStartUrl), False, StartUrlOverride.NotSet) <>
+           "Ketentuan — GamaPOS percobaan: gamapos.id" Then Fail("Judul tidak mengikuti host halaman yang tampil.")
+
+        ' Pengenal taskbar = pengenal pintasan paket (nuspec shortcutAumid; dijaga ci/test-package.ps1).
+        If TaskbarAppId <> "velopack.GamaPrintAgent" Then Fail("Pengenal taskbar jendela berubah: " & TaskbarAppId)
     End Sub
 
     Private Sub CheckCartQuestion()

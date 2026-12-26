@@ -37,6 +37,20 @@ Friend Module NativeMethods
     Friend Function ShowWindow(window As IntPtr, command As Integer) As <MarshalAs(UnmanagedType.Bool)> Boolean
     End Function
 
+    <DllImport("shell32.dll", CharSet:=CharSet.Unicode, ExactSpelling:=True)>
+    Private Function SetCurrentProcessExplicitAppUserModelID(<MarshalAs(UnmanagedType.LPWStr)> appId As String) As Integer
+    End Function
+
+    ' Pengenal taskbar proses ini. Menurut dokumen Windows harus dipanggil saat program baru menyala,
+    ' sebelum ada jendela yang tampil. Mengembalikan kode Windows (0 = berhasil); galat = -1.
+    Friend Function SetTaskbarAppId(appId As String) As Integer
+        Try
+            Return SetCurrentProcessExplicitAppUserModelID(appId)
+        Catch
+            Return -1
+        End Try
+    End Function
+
     <DllImport("kernel32.dll", CharSet:=CharSet.Unicode, SetLastError:=True, EntryPoint:="LoadLibraryExW")>
     Private Function LoadLibraryEx(fileName As String, reserved As IntPtr, flags As UInteger) As IntPtr
     End Function

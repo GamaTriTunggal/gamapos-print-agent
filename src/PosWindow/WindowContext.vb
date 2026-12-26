@@ -5,6 +5,7 @@ Option Explicit On
 
 Imports System
 Imports System.Collections.Generic
+Imports System.Diagnostics
 Imports System.Threading.Tasks
 Imports System.Windows.Forms
 Imports Microsoft.Web.WebView2.Core
@@ -17,6 +18,9 @@ Friend NotInheritable Class WindowContext
     Private ReadOnly _forms As New List(Of PosForm)()
     Private _lastActive As PosForm = Nothing
     Private _environmentTask As Task(Of CoreWebView2Environment) = Nothing
+    ' Pesan "tampil ke depan" disiarkan ke semua jendela; tiap jendela proses ini menerimanya.
+    ' Satu klik ikon ditangani sekali saja.
+    Private ReadOnly _sinceActivation As New Stopwatch()
 
     Friend Sub New(settings As WindowTestSettings, start As WindowStart)
         _settings = settings
@@ -66,12 +70,20 @@ Friend NotInheritable Class WindowContext
         _environmentTask = Nothing
     End Sub
 
-    Friend Sub OpenWindow(address As String, isMain As Boolean)
+    Friend Function OpenWindow(address As String, isMain As Boolean) As PosForm
         Dim form As New PosForm(Me, address, isMain)
         _forms.Add(form)
         _lastActive = form
         form.Show()
-    End Sub
+        Return form
+    End Function
+
+    Private Function HasMainWindow() As Boolean
+        For Each form As PosForm In _forms
+            If form.IsMain AndAlso Not form.IsDisposed Then Return True
+        Next
+        Return False
+    End Function
 
     Friend Sub NoteActivated(form As PosForm)
         _lastActive = form
@@ -84,17 +96,31 @@ Friend NotInheritable Class WindowContext
     End Sub
 
     ' Ikon diklik lagi selagi jendela terbuka: jendela yang terakhir dipakai tampil ke depan.
+    ' Bila jendela utama sudah ditutup dan yang tersisa hanya jendela kedua (Ketentuan, Master Item),
+    ' ikon GamaPOS membuka jendela utama BARU di alamat awal: ikon itu selalu berakhir di Kasir.
     Friend Sub BringToFront()
-        Dim target As PosForm = _lastActive
-        If target Is Nothing OrElse target.IsDisposed Then
-            If _forms.Count = 0 Then Return
-            target = _forms(0)
-        End If
+        If _forms.Count = 0 Then Return   ' proses sedang berakhir
+        If _sinceActivation.IsRunning AndAlso _sinceActivation.ElapsedMilliseconds < 500 Then Return
+        _sinceActivation.Restart()
+        Dim target As PosForm = Nothing
+        Dim reopened As Boolean = False
         Try
+            If Not HasMainWindow() Then
+                target = OpenWindow(_start.Url, True)
+                reopened = True
+            Else
+                target = _lastActive
+                If target Is Nothing OrElse target.IsDisposed Then target = _forms(0)
+            End If
             If NativeMethods.IsIconic(target.Handle) Then NativeMethods.ShowWindow(target.Handle, NativeMethods.SW_RESTORE)
-            NativeMethods.SetForegroundWindow(target.Handle)
+            ' False = Windows menolak menaruh jendela di depan (tombol taskbar berkedip). Dicatat
+            ' sebagai bukti DA-11 baris "jendela sudah terbuka, ikon diklik lagi".
+            Dim front As Boolean = NativeMethods.SetForegroundWindow(target.Handle)
             target.Activate()
-        Catch
+            WindowLog.Write("ikon diklik lagi: " & If(reopened, "jendela utama dibuka lagi", "jendela yang ada diminta ke depan") &
+                            "; di depan: " & If(front, "ya", "ditolak Windows"))
+        Catch ex As Exception
+            WindowLog.WriteError("jendela tidak bisa ditampilkan ke depan", ex)
         End Try
     End Sub
 

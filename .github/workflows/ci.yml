@@ -165,12 +165,15 @@ jobs:
   # Tahap 2 papan desktop-app: jendela GamaPOS PERCOBAAN dinyalakan sungguhan di desktop runner
   # (ci/window-smoke.ps1). Yang dibuktikan: jendela terbuka dengan WebView2, folder datanya di
   # %LOCALAPPDATA%\GamaPrintAgent\window\, satu proses jendela, pulih sesudah proses WebView2 dimatikan,
-  # pesan "tanpa WebView2", dan penolakan alamat uji di luar gamapos.id. Halaman yang dibuka hanya
-  # halaman masuk staging; tidak ada yang diketik. Tombol kasir, login, cetak, ikon, dan pembaruan
-  # dibuktikan di mesin uji (DA-11 sampai DA-26), bukan di sini.
+  # pesan "tanpa WebView2", penolakan alamat uji di luar gamapos.id, dan penolakan alamat uji ke host
+  # produksi (pagar papan). Tombol "Pasang WebView2" ditekan lewat kode produk: pemasang resmi Microsoft
+  # terunduh, tanda tangannya lolos, dan ia dijalankan dengan "/silent /install" (runner sudah punya
+  # WebView2: bukan bukti pemasangan dari keadaan kosong). Halaman yang dibuka hanya halaman masuk
+  # staging; tidak ada yang diketik. Tombol kasir, login, cetak, ikon, dan pembaruan dibuktikan di
+  # mesin uji (DA-11 sampai DA-26), bukan di sini.
   window-smoke:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     permissions:
       contents: read
     steps:

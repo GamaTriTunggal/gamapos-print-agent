@@ -37,6 +37,11 @@ Module Program
 
     <STAThread()>
     Sub Main()
+        ' Sebelum ada jendela apa pun: pengenal taskbar proses ini disamakan dengan pintasan paket
+        ' (WindowRules.TaskbarAppId). Tanpa ini tombol taskbar jendela terpisah dari pintasan GamaPOS,
+        ' dan pin yang dibuat dari tombol itu menunjuk exe jendela langsung — melewati exe agen.
+        Dim taskbarResult As Integer = NativeMethods.SetTaskbarAppId(WindowRules.TaskbarAppId)
+
         ' Paling awal: syarat penskalaan per layar WinForms (app.config DpiAwareness).
         Application.EnableVisualStyles()
         Application.SetCompatibleTextRenderingDefault(False)
@@ -61,6 +66,7 @@ Module Program
                                If(settings.LocalNetworkChecks, ", pemeriksaan jaringan lokal", "") &
                                If(settings.DevTools, ", alat pengembang", "") &
                                If(settings.SimulateMissingRuntime, ", tiru tanpa WebView2", "") & ")", ""))
+            If taskbarResult <> 0 Then WindowLog.Write("pengenal taskbar tidak terpasang, kode 0x" & taskbarResult.ToString("X8"))
 
             ' Pustaka pemuat WebView2 milik paket ini dimuat dulu, dari jalur penuh (bukan lewat PATH).
             If Not RuntimeSetup.LoadOwnLoader() Then

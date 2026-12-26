@@ -13,6 +13,8 @@
 '     (di .NET: CoreWebView2Environment.GetAvailableBrowserVersionString melempar
 '     WebView2RuntimeNotFoundException);
 '   - pemasang yang dijalankan bukan dari proses ber-hak admin memasang per pengguna;
+'   - baris perintah pemasang yang didokumentasikan hanya satu: "MicrosoftEdgeWebview2Setup.exe /silent /install"
+'     (bagian "Online-only deployment"; sama dengan contoh resmi AppWindow.cpp);
 '   - alamat unduh pemasang = alamat yang dipakai contoh resmi Microsoft (MicrosoftEdge/WebView2Samples,
 '     AppWindow.cpp). Pemakaian alamat itu tunduk pada ketentuan Microsoft di halaman unduh WebView2.
 Option Strict On
@@ -95,7 +97,9 @@ Friend Module RuntimeSetup
     End Function
 
     ' Unduh pemasang resmi, periksa tanda tangannya, jalankan tanpa hak admin, tunggu selesai.
-    ' True hanya bila sesudahnya WebView2 Runtime benar-benar terbaca.
+    ' True hanya bila pemasang berakhir dengan kode 0 DAN sesudahnya WebView2 Runtime benar-benar
+    ' terbaca. Kode pemasang dicatat ("pemasang WebView2 selesai, kode N"): di mesin uji yang Runtime-nya
+    ' sudah ada (keadaan tanpa WebView2 hanya ditiru), kode itulah buktinya, bukan terbukanya jendela.
     Friend Async Function InstallAsync() As Task(Of Boolean)
         Dim folder As String = Path.Combine(Path.GetTempPath(), "GamaPOS-WebView2-" & Guid.NewGuid().ToString("N"))
         Try
@@ -106,9 +110,13 @@ Friend Module RuntimeSetup
                 WindowLog.Write("pemasang WebView2 ditolak: tanda tangan bukan Microsoft")
                 Return False
             End If
+            WindowLog.Write("pemasang WebView2 dijalankan")
             Dim exitCode As Integer = Await Task.Run(Function() RunInstaller(target))
             WindowLog.Write("pemasang WebView2 selesai, kode " & exitCode.ToString())
-            Return InstalledRuntimeVersion() <> ""
+            If exitCode <> 0 Then Return False
+            Dim version As String = InstalledRuntimeVersion()
+            WindowLog.Write("WebView2 Runtime sesudah pemasang: " & If(version = "", "tidak terbaca", version))
+            Return version <> ""
         Catch ex As Exception
             WindowLog.WriteError("pemasangan WebView2 gagal", ex)
             Return False
@@ -150,7 +158,10 @@ Friend Module RuntimeSetup
 
     Private Function RunInstaller(target As String) As Integer
         ' Tanpa "runas": proses ini tidak ber-hak admin, jadi pemasangannya per pengguna.
-        Dim info As New ProcessStartInfo(target, "/install") With {
+        ' "/silent /install" = satu-satunya baris perintah di dokumen Microsoft; pemasang tidak
+        ' menampilkan jendelanya sendiri, pesan "Memasang WebView2…" milik jendela ini yang terlihat.
+        ' -1 = pemasang tidak menyala, -2 = belum selesai dalam batas waktu; keduanya dianggap gagal.
+        Dim info As New ProcessStartInfo(target, "/silent /install") With {
             .UseShellExecute = False,
             .WorkingDirectory = Path.GetDirectoryName(target)}
         Using installer As Process = Process.Start(info)

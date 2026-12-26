@@ -61,6 +61,10 @@ if ($Label -cnotmatch '^[a-z][a-z0-9]*$') { throw "Label pra-rilis tidak sah: '$
 # Judul paket yang diharapkan tertulis di dalam paket (bawaan pack.ps1 bila -PackTitle kosong).
 $expectedTitle = "Gama Print Agent"
 if ($PackTitle) { $expectedTitle = $PackTitle }
+# Pengenal taskbar pintasan paket harus sama dengan konstanta jendela GamaPOS (dibaca dari sumbernya).
+$windowRules = Get-Content "src/PosWindow/WindowRules.vb" -Raw
+$expectedAumid = [regex]::Match($windowRules, 'Friend Const TaskbarAppId As String = "([^"]+)"').Groups[1].Value
+if ($expectedAumid -cne "velopack.GamaPrintAgent") { throw "WindowRules.TaskbarAppId tidak terbaca atau berubah: '$expectedAumid'" }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 # Nomor run CI: naik tiap run, tanpa nol di depan (syarat SemVer untuk bagian angka).
@@ -113,13 +117,19 @@ function New-TestPackage([string]$PackVersion, [string]$OutputDir, [bool]$Stamp)
     } finally { $zip.Dispose() }
     function Read-Meta([string]$name) { [regex]::Match($nuspec, "<$name>([^<]*)</$name>").Groups[1].Value }
     $meta = [ordered]@{ id = (Read-Meta "id"); title = (Read-Meta "title"); version = (Read-Meta "version")
-                        mainExe = (Read-Meta "mainExe"); runtimeDependencies = (Read-Meta "runtimeDependencies") }
+                        mainExe = (Read-Meta "mainExe"); runtimeDependencies = (Read-Meta "runtimeDependencies")
+                        shortcutAumid = (Read-Meta "shortcutAumid") }
     Write-Host ("Isi paket: " + (($meta.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join "; "))
     if ($meta.id -cne "GamaPrintAgent") { throw "Pengenal paket bukan GamaPrintAgent: '$($meta.id)'" }
     if ($meta.title -cne $expectedTitle) { throw "Judul paket '$($meta.title)' bukan '$expectedTitle'" }
     if ($meta.version -cne $PackVersion) { throw "Versi di dalam paket '$($meta.version)' bukan '$PackVersion'" }
     if ($meta.mainExe -cne $mainExe) { throw "Program utama paket '$($meta.mainExe)' bukan agen ($mainExe)" }
     if ($meta.runtimeDependencies -cne "net48") { throw "Prasyarat paket '$($meta.runtimeDependencies)' bukan 'net48' saja" }
+    # Pengenal taskbar pintasan paket (AppUserModelID). Agen memasangnya lewat VelopackApp.Run; jendela GamaPOS
+    # memasang pengenal yang SAMA sendiri (src/PosWindow/WindowRules.vb, TaskbarAppId), supaya tombol taskbar
+    # jendela menyatu dengan pintasan GamaPOS dan pin dari tombol itu menunjuk exe agen. Bila vpk kelak menulis
+    # nilai lain, konstanta itu dan uji aturan jendela harus ikut diubah.
+    if ($meta.shortcutAumid -cne $expectedAumid) { throw "Pengenal taskbar pintasan paket '$($meta.shortcutAumid)' bukan '$expectedAumid'" }
     $published = @(Get-ChildItem (Join-Path $root "publish") -Recurse -File | ForEach-Object { $_.FullName.Substring((Join-Path $root "publish").Length + 1).Replace('\', '/') } | Sort-Object)
     Write-Host "Isi publish\ ($($published.Count)): $($published -join ', ')"
     foreach ($needed in @($mainExe) + $MustContain) {

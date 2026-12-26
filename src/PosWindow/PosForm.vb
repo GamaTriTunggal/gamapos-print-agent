@@ -43,9 +43,16 @@ Friend NotInheritable Class PosForm
     ' halaman yang sama sesudah proses browser mati); tidak pernah dicatat atau disimpan.
     Private _lastAddress As String = ""
 
+    ' Alamat yang sedang dibuka komponen jendela ini. Hanya untuk judul selagi belum ada halaman.
+    Private _pendingAddress As String = ""
+
+    ' Catatan "jendela aktif atau tidak" ditulis sekali per jendela (bukti DA-11 dan DA-13).
+    Private _focusNoted As Boolean = False
+
     Friend Sub New(context As WindowContext, startAddress As String, isMain As Boolean)
         _context = context
         _startAddress = startAddress
+        _pendingAddress = startAddress
         _isMain = isMain
         AutoScaleMode = AutoScaleMode.Dpi
         BackColor = Color.White
@@ -64,6 +71,12 @@ Friend NotInheritable Class PosForm
         UpdateTitle()
     End Sub
 
+    Friend ReadOnly Property IsMain As Boolean
+        Get
+            Return _isMain
+        End Get
+    End Property
+
     Protected Overrides Sub OnLoad(e As EventArgs)
         MyBase.OnLoad(e)
         StartView(_startAddress)
@@ -75,6 +88,8 @@ Friend NotInheritable Class PosForm
         If _starting Then Return
         _starting = True
         _ready = False
+        _pendingAddress = address
+        UpdateTitle()
         Dim failed As Boolean = False
         Try
             DisposeView()
@@ -137,6 +152,10 @@ Friend NotInheritable Class PosForm
         ' DA-12: tombol bawaan browser (F5 muat ulang, Ctrl+P, F3, F12, ...) dimatikan supaya tombolnya
         ' sampai ke halaman. Tombol sunting (Ctrl+C/V/X/A/Z) tidak ikut mati.
         Apply("AreBrowserAcceleratorKeysEnabled", Sub() settings.AreBrowserAcceleratorKeysEnabled = False)
+        ' Usap kiri/kanan di layar sentuh = mundur/maju di riwayat (bawaan WebView2 menyala): dimatikan,
+        ' supaya halaman Kasir tidak tertinggal karena usapan. Menggulir halaman tidak terpengaruh.
+        ' Zoom (Ctrl+roda tetikus, cubit) SENGAJA masih bawaan: diputuskan sesudah uji DA-12 / DA-18.
+        Apply("IsSwipeNavigationEnabled", Sub() settings.IsSwipeNavigationEnabled = False)
         ' Isi otomatis formulir dan simpan sandi mati: komputer kasir dipakai bergantian.
         Apply("IsGeneralAutofillEnabled", Sub() settings.IsGeneralAutofillEnabled = False)
         Apply("IsPasswordAutosaveEnabled", Sub() settings.IsPasswordAutosaveEnabled = False)
@@ -151,6 +170,7 @@ Friend NotInheritable Class PosForm
         AddHandler core.PermissionRequested, AddressOf OnPermissionRequested
         AddHandler core.ProcessFailed, AddressOf OnProcessFailed
         AddHandler core.NavigationCompleted, AddressOf OnNavigationCompleted
+        AddHandler core.SourceChanged, AddressOf OnSourceChanged
         AddHandler core.DocumentTitleChanged, AddressOf OnDocumentTitleChanged
 
         If devTools AndAlso _isMain Then Apply("OpenDevToolsWindow", Sub() core.OpenDevToolsWindow())
@@ -221,9 +241,16 @@ Friend NotInheritable Class PosForm
         UpdateTitle()
     End Sub
 
+    ' Alamat halaman berganti (pindah situs atau pindah halaman): judul mengikuti host yang tampil.
+    Private Sub OnSourceChanged(sender As Object, e As CoreWebView2SourceChangedEventArgs)
+        UpdateTitle()
+    End Sub
+
+    ' Judul memuat host halaman yang SEDANG tampil di jendela ini (WindowRules.TitleHost), bukan host
+    ' alamat awal: potret layar bukti tidak boleh menyebut staging selagi halaman lain yang terlihat.
     Private Sub UpdateTitle()
-        Text = WindowRules.BuildWindowTitle(_documentTitle, _context.Start.PrimaryHost, _context.Settings.Present,
-                                           _context.Start.OverrideResult)
+        Text = WindowRules.BuildWindowTitle(_documentTitle, WindowRules.TitleHost(CurrentAddress(), _pendingAddress),
+                                           _context.Settings.Present, _context.Start.OverrideResult)
     End Sub
 
     Private Sub OnNavigationCompleted(sender As Object, e As CoreWebView2NavigationCompletedEventArgs)
@@ -231,7 +258,23 @@ Friend NotInheritable Class PosForm
             Dim address As String = CurrentAddress()
             If WindowRules.IsAllowedTopLevel(address) Then _lastAddress = address
         End If
+        UpdateTitle()
         FocusView()
+        NoteFocusOnce()
+    End Sub
+
+    ' Sekali per jendela, saat halaman pertamanya selesai: apakah jendela ini jendela aktif Windows.
+    ' Hanya bila aktif fokus dipindah ke halaman dan tombol F kasir langsung jalan; "tidak" berarti
+    ' Windows tidak menaruh jendela di depan (tombol taskbar berkedip). Tanpa alamat halaman.
+    Private Sub NoteFocusOnce()
+        If _focusNoted Then Return
+        _focusNoted = True
+        Dim active As Boolean = False
+        Try
+            active = (Form.ActiveForm Is Me)
+        Catch
+        End Try
+        WindowLog.Write("halaman pertama selesai (" & If(_isMain, "jendela utama", "jendela kedua") & "); jendela aktif: " & If(active, "ya", "tidak"))
     End Sub
 
     Private Function CurrentAddress() As String

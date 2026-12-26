@@ -10,7 +10,12 @@
 #   4. proses WebView2 dimatikan paksa: jendela tetap hidup dan membuat ulang komponennya;
 #   5. tombol tutup: program berakhir dengan rapi;
 #   6. alamat uji di luar gamapos.id ditolak (judul menandainya) dan saklar pemeriksaan jaringan lokal
-#      sampai ke proses WebView2.
+#      sampai ke proses WebView2;
+#   7. alamat uji ke host PRODUKSI ditolak jendela percobaan: jendela tetap menampilkan staging (pagar
+#      papan: dari mesin uji tidak pernah masuk produksi). Judul memuat host halaman yang sedang tampil;
+#   8. tombol "Pasang WebView2" dijalankan lewat kode produk: pemasang resmi terunduh, tanda tangan
+#      Microsoft lolos, pemasang dijalankan dengan "/silent /install", kode keluarnya dicatat. Runner
+#      sudah punya WebView2, jadi ini BUKAN bukti pemasangan dari keadaan kosong.
 # Yang TIDAK dibuktikan di sini: tombol kasir, login, cetak, bayar, ikon, dan pembaruan (mesin uji).
 # Halaman yang dibuka hanya halaman masuk staging; tidak ada yang diketik atau diklik di halaman.
 #
@@ -110,6 +115,23 @@ public static class GamaSmokeWindows {
     [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, EnumProc callback, IntPtr parameter);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr window, StringBuilder text, int max);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, StringBuilder text, int max);
+    [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+    // Menekan satu tombol (BM_CLICK) yang teksnya persis sama. False bila tombolnya tidak ada.
+    public static bool ClickChild(IntPtr parent, string classPart, string text) {
+        IntPtr target = IntPtr.Zero;
+        EnumChildWindows(parent, delegate(IntPtr window, IntPtr parameter) {
+            var name = new StringBuilder(256);
+            GetClassName(window, name, name.Capacity);
+            if (name.ToString().IndexOf(classPart, StringComparison.OrdinalIgnoreCase) >= 0) {
+                var caption = new StringBuilder(512);
+                GetWindowText(window, caption, caption.Capacity);
+                if (caption.ToString() == text) { target = window; return false; }
+            }
+            return true;
+        }, IntPtr.Zero);
+        if (target == IntPtr.Zero) { return false; }
+        return PostMessage(target, 0x00F5, IntPtr.Zero, IntPtr.Zero);
+    }
     public static string[] ChildTexts(IntPtr parent, string classPart) {
         var found = new List<string>();
         EnumChildWindows(parent, delegate(IntPtr window, IntPtr parameter) {
@@ -136,6 +158,14 @@ function Get-ButtonNames($Process) {
         Write-Host "tombol tidak terbaca: $($_.Exception.Message)" -ForegroundColor Yellow
         return @()
     }
+}
+
+# Seluruh catatan jendela (logs\window-*.log) sebagai satu teks; "" bila belum ada.
+function Get-WindowLog {
+    $files = @(Get-ChildItem $logDir -Filter "window-*.log" -ErrorAction SilentlyContinue)
+    if ($files.Count -eq 0) { return "" }
+    $parts = @($files | ForEach-Object { Get-Content $_.FullName -Raw -ErrorAction SilentlyContinue })
+    return [string]($parts -join "`n")
 }
 
 function Close-Gracefully($Process, [string]$What) {
@@ -252,6 +282,68 @@ try {
     } else { Fail "saklar pemeriksaan jaringan lokal tidak terlihat di proses WebView2" }
     Save-Screen "6-alamat-uji-ditolak.png"
     if (-not $rejected.HasExited) { Close-Gracefully $rejected "jendela (alamat uji ditolak)" }
+    Stop-Everything
+
+    # ---- 7) Alamat uji ke host PRODUKSI ditolak jendela percobaan (pagar papan) -------------------
+    # Judul memuat host halaman yang SEDANG tampil, jadi judul sesudah halaman dimuat adalah buktinya.
+    Set-TestSettings @("start_url=https://app.gamapos.id/")
+    $fenced = Start-Window
+    if (Wait-Until { (Get-Title $fenced) -like "*$trialTitle (alamat uji ditolak)*" } 60) { Ok "alamat uji ke host produksi ditolak: '$(Get-Title $fenced)'" }
+    else { Fail "alamat uji ke host produksi tidak ditolak (judul: '$(Get-Title $fenced)')" }
+    Start-Sleep -Seconds 8
+    $fencedTitle = Get-Title $fenced
+    Write-Host "judul sesudah halaman dimuat: '$fencedTitle'"
+    if (($fencedTitle -like "*(alamat uji ditolak)*") -and ($fencedTitle -notlike "*app.gamapos.id*")) { Ok "sesudah halaman dimuat, halaman yang tampil bukan host produksi" }
+    else { Fail "judul sesudah halaman dimuat tidak membuktikan penolakan host produksi: '$fencedTitle'" }
+    Save-Screen "7-alamat-produksi-ditolak.png"
+    if (-not $fenced.HasExited) { Close-Gracefully $fenced "jendela (alamat produksi ditolak)" }
+    Stop-Everything
+
+    # ---- 8) Tombol "Pasang WebView2" lewat kode produk (DA-25) ------------------------------------
+    # Runner sudah punya WebView2: yang dibuktikan adalah JALURNYA (unduh pemasang resmi, tanda tangan
+    # Microsoft, pemasang dijalankan dengan "/silent /install", kode keluar dicatat), bukan pemasangan
+    # dari keadaan kosong. Kode keluar dan lamanya pemasang di runner dicetak sebagai catatan; yang
+    # menjadi syarat lulus hanya hal yang diputuskan kode jendela sendiri.
+    Set-TestSettings @("simulate_missing_webview2=1")
+    $install = Start-Window
+    $installStillRunning = $false
+    if (Wait-Until { (Get-ButtonNames $install) -contains "Pasang WebView2" } 45) {
+        $install.Refresh()
+        if ([GamaSmokeWindows]::ClickChild($install.MainWindowHandle, "BUTTON", "Pasang WebView2")) { Ok "tombol Pasang WebView2 ditekan" }
+        else { Fail "tombol Pasang WebView2 tidak bisa ditekan" }
+        [void](Wait-Until { (Get-WindowLog) -match "pemasang WebView2 dijalankan|pemasang WebView2 ditolak|pemasangan WebView2 gagal" } 180)
+        if ((Get-WindowLog) -match "pemasang WebView2 dijalankan") {
+            Ok "pemasang resmi terunduh, tanda tangan Microsoft lolos, pemasang dijalankan"
+            if (Wait-Until { (Get-WindowLog) -match "pemasang WebView2 selesai, kode -?[0-9]+" } 420) {
+                $code = [regex]::Match((Get-WindowLog), "pemasang WebView2 selesai, kode (-?[0-9]+)").Groups[1].Value
+                Write-Host "kode keluar pemasang WebView2 (/silent /install) di runner yang sudah punya WebView2: $code"
+                if ($code -eq "0") {
+                    if (Wait-Until { (Get-Title $install) -like "*$trialTitle*" } 90) { Ok "pemasang selesai dengan kode 0, lalu jendela terbuka: '$(Get-Title $install)'" }
+                    else { Fail "pemasang selesai dengan kode 0 tetapi jendela tidak terbuka (judul: '$(Get-Title $install)')" }
+                } else {
+                    Write-Host "CATATAN: pemasang resmi berakhir dengan kode $code di runner ini; jendela memperlakukannya sebagai gagal (bukan kegagalan uji)." -ForegroundColor Yellow
+                    Start-Sleep -Seconds 3
+                    if ($install.HasExited) { Fail "program berhenti sesudah pemasang berakhir dengan kode $code" }
+                    elseif ((Get-ButtonNames $install) -contains "Buka di browser") { Ok "sesudah pemasang gagal, pesan tetap tampil dengan kedua tombolnya" }
+                    else { Fail "sesudah pemasang gagal, pesan dua tombol tidak tampil lagi" }
+                }
+            } else {
+                $installStillRunning = $true
+                Write-Host "CATATAN: pemasang WebView2 belum selesai dalam 7 menit di runner ini (bukan kegagalan uji)." -ForegroundColor Yellow
+            }
+        } else {
+            Fail "pemasang WebView2 tidak sampai dijalankan (unduhan atau tanda tangan; lihat catatan jendela di bawah)"
+        }
+    } else {
+        Fail "pesan tanpa WebView2 tidak tampil untuk uji tombol pasang"
+    }
+    Save-Screen "8-sesudah-tombol-pasang.png"
+    # Selagi pemasang masih berjalan, pesan sengaja tidak bisa ditutup; program dihentikan di bawah.
+    if (-not $installStillRunning -and -not $install.HasExited) { Close-Gracefully $install "jendela sesudah tombol pasang" }
+    Stop-Everything
+
+    # Pengenal taskbar (AppUserModelID) harus terpasang di tiap nyala: tidak boleh ada kabar gagalnya.
+    if ((Get-WindowLog) -match "pengenal taskbar tidak terpasang") { Fail "pengenal taskbar jendela tidak terpasang" } else { Ok "pengenal taskbar jendela terpasang di tiap nyala" }
 
     # Catatan jendela tidak boleh memuat alamat halaman (aturan mutlak 6): hanya nama host utama.
     $logText = (Get-ChildItem $logDir -Filter "window-*.log" -ErrorAction SilentlyContinue | Get-Content -Raw -ErrorAction SilentlyContinue) -join "`n"
