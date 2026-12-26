@@ -432,6 +432,9 @@ Module WindowRulesTests
         Next
         If DecideRecovery(Nothing, 0) <> RecoveryAction.None Then Fail("Jenis proses kosong dipulihkan.")
         If MaxRecoveries <> 3 OrElse RecoveryWindow <> TimeSpan.FromSeconds(60) Then Fail("Batas pemulihan berubah.")
+        ' Komponen gagal dibuat: tiga percobaan ulang sendiri (1, 2, 4 detik), lalu pengguna ditanya.
+        If MaxStartRetries <> 3 OrElse StartRetryDelayMs(1) <> 1000 OrElse StartRetryDelayMs(2) <> 2000 OrElse StartRetryDelayMs(3) <> 4000 OrElse
+           StartRetryDelayMs(4) <> 0 OrElse StartRetryDelayMs(0) <> 0 OrElse StartRetryDelayMs(-1) <> 0 Then Fail("Jeda percobaan ulang komponen salah.")
 
         Dim stamps As New List(Of Double) From {10.0, 50.0, 69.9, 70.0, 200.0}
         ' Pada detik 70: 10.0 sudah tepat 60 detik lalu (tidak terhitung), 200.0 belum terjadi.

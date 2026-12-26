@@ -49,6 +49,9 @@ Friend NotInheritable Class PosForm
     ' Catatan "jendela aktif atau tidak" ditulis sekali per jendela (bukti DA-11 dan DA-13).
     Private _focusNoted As Boolean = False
 
+    ' Percobaan ulang otomatis membuat komponen yang sudah dipakai sejak komponen terakhir berhasil.
+    Private _startRetries As Integer = 0
+
     Friend Sub New(context As WindowContext, startAddress As String, isMain As Boolean)
         _context = context
         _startAddress = startAddress
@@ -103,6 +106,7 @@ Friend NotInheritable Class PosForm
             _environment = environment
             Configure(view.CoreWebView2)
             _ready = True
+            _startRetries = 0
             view.CoreWebView2.Navigate(address)
             FocusView()
         Catch ex As Exception
@@ -111,7 +115,23 @@ Friend NotInheritable Class PosForm
         Finally
             _starting = False
         End Try
-        If failed AndAlso Not IsDisposed Then AskRetry("GamaPOS belum bisa dibuka.", address)
+        If Not failed OrElse IsDisposed Then Return
+        ' Dicoba lagi sendiri dulu (WindowRules.MaxStartRetries kali, jeda membesar): WebView2 Runtime
+        ' yang baru saja dipasang atau sedang diperbarui Windows bisa menolak sesaat. Sesudah jatah itu
+        ' habis, tiap kegagalan langsung ditanyakan ke pengguna.
+        Dim retryDelay As Integer = WindowRules.StartRetryDelayMs(_startRetries + 1)
+        If retryDelay > 0 Then
+            _startRetries += 1
+            WindowLog.Write("komponen WebView2 dicoba lagi sendiri (" & _startRetries.ToString() & " dari " &
+                            WindowRules.MaxStartRetries.ToString() & ")")
+            Await Task.Delay(retryDelay)
+            If IsDisposed OrElse _starting OrElse _ready Then Return
+            _context.ResetEnvironment()
+            _environment = Nothing
+            StartView(address)
+            Return
+        End If
+        AskRetry("GamaPOS belum bisa dibuka.", address)
     End Sub
 
     Private Sub DisposeView()

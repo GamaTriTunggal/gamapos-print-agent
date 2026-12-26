@@ -120,6 +120,17 @@ Friend Module WindowRules
     Friend Const MaxRecoveries As Integer = 3
     Friend ReadOnly RecoveryWindow As TimeSpan = TimeSpan.FromSeconds(60)
 
+    ' Komponen WebView2 gagal dibuat: dicoba lagi sendiri sekian kali, dengan jeda yang membesar,
+    ' sebelum pengguna ditanya. Terlihat di run CI 51949717092: tepat sesudah pemasang resmi WebView2
+    ' selesai (kode 0, Runtime naik 158 → 159) pembuatan komponen pertama gagal seketika (0x80004004).
+    Friend Const MaxStartRetries As Integer = 3
+
+    ' Jeda sebelum percobaan ulang ke-`attempt` (1, 2, 3 → 1, 2, 4 detik). 0 = tidak dicoba lagi.
+    Friend Function StartRetryDelayMs(attempt As Integer) As Integer
+        If attempt < 1 OrElse attempt > MaxStartRetries Then Return 0
+        Return 1000 << (attempt - 1)
+    End Function
+
     ' ---------------------------------------------------------------- alamat
 
     ' Host persis `domain` atau subdomainnya. Huruf besar/kecil diabaikan. Titik di ujung

@@ -224,7 +224,10 @@ try {
     if (Test-Path (Join-Path $userData "EBWebView")) { Ok "folder data: $userData\EBWebView" } else { Fail "folder data $userData\EBWebView tidak terbentuk" }
     $beside = @(Get-ChildItem (Split-Path $exePath) -Directory -Filter "*.WebView2" -ErrorAction SilentlyContinue)
     if ($beside.Count -ne 0) { Fail "ada folder data WebView2 di samping exe: $($beside.Name -join ', ')" } else { Ok "tidak ada folder data di samping exe" }
-    Start-Sleep -Seconds 8
+    # Nyala pertama WebView2 dengan folder data baru lambat di runner: tunggu halaman pertama selesai
+    # (paling lama semenit) supaya potret layar memuat halamannya. Bukan syarat lulus.
+    [void](Wait-Until { (Get-WindowLog) -match "halaman pertama selesai" } 60)
+    Start-Sleep -Seconds 2
     Save-Screen "2-jendela-terbuka.png"
     Write-Host "judul sesudah halaman dimuat: '$(Get-Title $window)'"
     # Pustaka pemuat WebView2: ketiga arsitektur ada di runtimes\, tidak ada salinan lepas di samping exe,
@@ -306,7 +309,8 @@ try {
     # menjadi syarat lulus hanya hal yang diputuskan kode jendela sendiri.
     Set-TestSettings @("simulate_missing_webview2=1")
     $install = Start-Window
-    $installStillRunning = $false
+    $skipGracefulClose = $false
+    $pagesBefore = [regex]::Matches((Get-WindowLog), "halaman pertama selesai").Count
     if (Wait-Until { (Get-ButtonNames $install) -contains "Pasang WebView2" } 45) {
         $install.Refresh()
         if ([GamaSmokeWindows]::ClickChild($install.MainWindowHandle, "BUTTON", "Pasang WebView2")) { Ok "tombol Pasang WebView2 ditekan" }
@@ -318,8 +322,17 @@ try {
                 $code = [regex]::Match((Get-WindowLog), "pemasang WebView2 selesai, kode (-?[0-9]+)").Groups[1].Value
                 Write-Host "kode keluar pemasang WebView2 (/silent /install) di runner yang sudah punya WebView2: $code"
                 if ($code -eq "0") {
-                    if (Wait-Until { (Get-Title $install) -like "*$trialTitle*" } 90) { Ok "pemasang selesai dengan kode 0, lalu jendela terbuka: '$(Get-Title $install)'" }
-                    else { Fail "pemasang selesai dengan kode 0 tetapi jendela tidak terbuka (judul: '$(Get-Title $install)')" }
+                    # Judul sudah ada sejak jendela dibuat; buktinya adalah halaman pertama yang selesai
+                    # dimuat TANPA tindakan pengguna (percobaan ulang membuat komponen dilakukan jendela sendiri).
+                    if (Wait-Until { [regex]::Matches((Get-WindowLog), "halaman pertama selesai").Count -gt $pagesBefore } 120) {
+                        Ok "pemasang selesai dengan kode 0, lalu jendela terbuka dan memuat halaman: '$(Get-Title $install)'"
+                    } else {
+                        # Pesan "belum bisa dibuka" menutupi jendela; tombol tutup jendela tidak berlaku.
+                        $skipGracefulClose = $true
+                        Fail "pemasang selesai dengan kode 0 tetapi jendela tidak memuat halaman (judul: '$(Get-Title $install)')"
+                    }
+                    $retries = [regex]::Matches((Get-WindowLog), "komponen WebView2 dicoba lagi sendiri").Count
+                    Write-Host "CATATAN: percobaan ulang membuat komponen WebView2 sesudah pemasang selesai: $retries kali."
                 } else {
                     Write-Host "CATATAN: pemasang resmi berakhir dengan kode $code di runner ini; jendela memperlakukannya sebagai gagal (bukan kegagalan uji)." -ForegroundColor Yellow
                     Start-Sleep -Seconds 3
@@ -328,7 +341,7 @@ try {
                     else { Fail "sesudah pemasang gagal, pesan dua tombol tidak tampil lagi" }
                 }
             } else {
-                $installStillRunning = $true
+                $skipGracefulClose = $true
                 Write-Host "CATATAN: pemasang WebView2 belum selesai dalam 7 menit di runner ini (bukan kegagalan uji)." -ForegroundColor Yellow
             }
         } else {
@@ -337,9 +350,11 @@ try {
     } else {
         Fail "pesan tanpa WebView2 tidak tampil untuk uji tombol pasang"
     }
+    Start-Sleep -Seconds 3
     Save-Screen "8-sesudah-tombol-pasang.png"
-    # Selagi pemasang masih berjalan, pesan sengaja tidak bisa ditutup; program dihentikan di bawah.
-    if (-not $installStillRunning -and -not $install.HasExited) { Close-Gracefully $install "jendela sesudah tombol pasang" }
+    # Selagi pemasang masih berjalan, atau selagi pesan "belum bisa dibuka" tampil, tombol tutup jendela
+    # tidak berlaku; program dihentikan di bawah.
+    if (-not $skipGracefulClose -and -not $install.HasExited) { Close-Gracefully $install "jendela sesudah tombol pasang" }
     Stop-Everything
 
     # Pengenal taskbar (AppUserModelID) harus terpasang di tiap nyala: tidak boleh ada kabar gagalnya.
