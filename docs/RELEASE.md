@@ -21,6 +21,10 @@ Setiap butir wajib dicentang; hasilnya dicatat di `release-journal.md`.
 ## `pack.ps1` + unggah
 
 - [ ] `pack.ps1 -Version X` di Windows 64-bit: workflow **release** (Actions, runner windows-latest x64; sejak 1.3.0) atau VM pemilik.
+      Tanpa parameter paket uji (`-StampVersion`, `-OutputDir`, `-PackTitle`, `-ExtraProjects`). CLI `vpk` dipasang
+      `ci/install-vpk.ps1` pada versi paket NuGet Velopack di vbproj.
+- [ ] Yang diunggah sebagai rilis HANYA hasil workflow release / `pack.ps1 -Version X` di atas. Berkas hasil run CI
+      `test-package-*` (README §CI) adalah paket uji dan tidak pernah menjadi rilis.
 - [ ] GitHub Release `vX` dibuat sebagai **PRE-RELEASE** (pilot) — seluruh aset `Releases\` (workflow release membuatnya otomatis).
 - [ ] PC uji pemilik memasang `Setup.exe` pre-release; `/health` melaporkan versi baru.
 

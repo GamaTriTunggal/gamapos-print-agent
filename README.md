@@ -91,8 +91,11 @@ fixtures/                → 17 sample JSON per jobType (uji Lapis 1 + smoke CI)
 reference/               → PDF "kebenaran" hasil cetak app VB.NET lama (pembanding visual)
 lib/                     → Microsoft.VisualBasic.PowerPacks.dll (di-vendor; bukan NuGet)
 ci/smoke.ps1             → smoke di runner Windows (lihat §CI)
+ci/SchemaGateTests/      → uji fungsi murni tanpa printer (schema, layout v2, jendela Status, syarat pasang pembaruan)
+ci/install-vpk.ps1       → pasang CLI `vpk` pada versi paket NuGet Velopack di vbproj (satu tempat versi)
+ci/test-package.ps1      → paket UJI tanpa rilis: dua versi berurutan lewat pack.ps1 (lihat §CI)
 docs/                    → RELEASE.md (ceklis), release-journal.md
-pack.ps1                 → bangun installer + paket update (Velopack)
+pack.ps1                 → bangun installer + paket update (Velopack); parameter judul/proyek tambahan/folder hasil untuk paket uji
 printers.example.json    → contoh peta peran → printer
 ```
 
@@ -187,6 +190,19 @@ Release → `ci/smoke.ps1`: jalankan exe sebagai proses latar, tunggu `:9111`, p
 menambah: `waiting_printer`/`WAITING_CABLE` + `/setup/cancel` (resep uji `TEST-LABEL`), auto-map dua tahap conflict/applied
 (`TEST-EXISTING` = antrean printer virtual), label QR tanpa QRLABEL → `warning`. **Merah = tidak boleh dirilis.**
 
+**Paket uji tanpa rilis** (job `test-package`, DA-09 papan `board-desktop-app`): tiap PR menjalankan `ci/test-package.ps1`,
+yang memanggil `pack.ps1` yang sama dengan alur rilis dan menyimpan hasilnya sebagai **berkas hasil run** — bukan rilis,
+pre-release, atau tag (job itu tidak punya izin menulis ke repo). Dua paket berurutan dari cabang yang sama:
+
+| Berkas hasil run | Isi | Kegunaan |
+|---|---|---|
+| `test-package-X.Y.Z` | `Releases\` versi `<Version>` vbproj (perintah pack sama dengan rilis) | pasang baru (`Setup.exe`), atau paket penuh `.nupkg` untuk ditaruh di `packages\` agen lama |
+| `test-package-next-X.Y.(Z+1)` | `Releases-next\` versi percobaan berikutnya; versi assembly dicap (`-StampVersion`), vbproj tidak diubah | sumber pembaruan uji lewat `GAMA_AGENT_UPDATE_URL`: "dari versi baru ke versi berikutnya" tanpa promosi |
+
+Ambil dengan `gh run download <id-run> -n test-package-X.Y.Z`. Versi lain: Actions → **ci** → Run workflow dengan
+`test_version=X.Y.Z` (satu paket, versi dicap), atau di Windows `.\ci\test-package.ps1 -Version X.Y.Z`. Paket uji tidak
+pernah diunggah sebagai rilis: versi percobaan tidak tercatat di jurnal rilis.
+
 ## Rilis (pemilik memutuskan; sejak 1.3.0 dibangun otomatis)
 
 Sejak 1.3.0 (9 Okt 2026): Actions → **release** → Run workflow `version=X.Y.Z` menjalankan `pack.ps1` di runner Windows x64
@@ -194,7 +210,8 @@ dan membuat GitHub **pre-release** berisi seluruh `Releases\`. Paket penuh saja 
 berlaku sebagai cadangan.
 
 1. Naikkan `<Version>` di `src/SpikeTransport/SpikeTransport.vbproj`; CI hijau; ceklis `docs/RELEASE.md`.
-2. `dotnet tool install -g vpk --version 1.2.0` (sekali), lalu dari root repo: `.\pack.ps1 -Version X.Y.Z` → folder `Releases\`
+2. `.\ci\install-vpk.ps1` (sekali; memasang CLI `vpk` pada versi paket NuGet Velopack di vbproj — satu tempat versi, dipakai
+   juga oleh workflow release dan ci), lalu dari root repo: `.\pack.ps1 -Version X.Y.Z` → folder `Releases\`
    (`GamaPrintAgent-win-Setup.exe`, paket `.nupkg`, `RELEASES`, `releases.win.json`, `assets.win.json`; `publish/` dan
    `Releases/` gitignored).
 3. GitHub Release `vX.Y.Z` sebagai **PRE-RELEASE** dengan semua aset → PC uji pemilik → pilot Vin Jaya (PR-13) → promosi =

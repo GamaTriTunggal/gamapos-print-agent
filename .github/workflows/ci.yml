@@ -5,6 +5,13 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Paket UJI versi tertentu (DA-09). Hanya berkas hasil run; workflow ini tidak pernah membuat rilis.
+  workflow_dispatch:
+    inputs:
+      test_version:
+        description: "Paket UJI versi X.Y.Z (bukan rilis). Kosong = versi vbproj + versi percobaan berikutnya"
+        required: false
+        default: ""
 jobs:
   build-smoke:
     runs-on: windows-latest
@@ -45,3 +52,44 @@ jobs:
           name: agent-logs
           path: ${{ env.LOCALAPPDATA }}\GamaPrintAgent\logs\
           if-no-files-found: ignore
+
+  # DA-09 (papan gamapos-go-2 board-desktop-app): paket uji TANPA rilis. pack.ps1 yang sama
+  # dengan alur rilis dijalankan di tiap PR; isi Releases\ disimpan sebagai berkas hasil run
+  # (diambil dengan `gh run download`), BUKAN sebagai rilis/pre-release GitHub. Dua paket
+  # berurutan (versi vbproj + versi percobaan berikutnya) supaya pembaruan "dari versi baru ke
+  # versi berikutnya" bisa diuji di mesin uji tanpa promosi. Job ini tidak punya izin menulis
+  # ke repo, jadi tidak bisa membuat rilis atau tag.
+  test-package:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Pasang vpk (versi = paket NuGet Velopack di vbproj)
+        shell: pwsh
+        run: ./ci/install-vpk.ps1
+      - name: Paket uji (pack.ps1, tanpa rilis)
+        id: pack
+        shell: pwsh
+        env:
+          TEST_VERSION: ${{ inputs.test_version }}
+        run: ./ci/test-package.ps1 -Version "$env:TEST_VERSION"
+      - name: Simpan paket uji
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-package-${{ steps.pack.outputs.version }}
+          path: Releases/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Simpan paket uji versi berikutnya
+        if: steps.pack.outputs.next_version != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-package-next-${{ steps.pack.outputs.next_version }}
+          path: Releases-next/
+          if-no-files-found: error
+          retention-days: 30
