@@ -18,8 +18,11 @@
     <Compile Include="../SchemaGateTests/UpdateGateTests.vb" Link="UpdateGateTests.vb" />
     <Compile Include="../../src/SpikeTransport/UpdateGate.vb" Link="UpdateGate.vb" />
     <Compile Include="../../src/SpikeTransport/InstallFolderProcesses.vb" Link="InstallFolderProcesses.vb" />
-    <!-- Tahap 2 papan desktop-app: keputusan "buka jendela" milik agen (DA-11), juga diuji di runtime agen. -->
+    <!-- Tahap 2 papan desktop-app: keputusan "buka jendela" milik agen (DA-11) dan aturan jendela
+         GamaPOS (alamat, tautan, izin, setelan uji), juga diuji di runtime tempat keduanya berjalan. -->
     <Compile Include="../SchemaGateTests/WindowLaunchTests.vb" Link="WindowLaunchTests.vb" />
+    <Compile Include="../SchemaGateTests/WindowRulesTests.vb" Link="WindowRulesTests.vb" />
     <Compile Include="../../src/SpikeTransport/WindowLaunchGate.vb" Link="WindowLaunchGate.vb" />
+    <Compile Include="../../src/PosWindow/WindowRules.vb" Link="WindowRules.vb" />
   </ItemGroup>
 </Project>

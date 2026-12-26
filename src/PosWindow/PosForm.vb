@@ -1,0 +1,406 @@
+' Satu jendela GamaPOS: sebuah Form berisi kontrol WebView2 resmi Microsoft.
+'
+' Setelan jendela mengikuti tabel "Setelan jendela" papan gamapos-go-2 `board-desktop-app` bagian 4.
+' Semua KEPUTUSAN (alamat, tautan, izin, pemulihan) ada di WindowRules.vb dan teruji tanpa jendela;
+' berkas ini hanya menyambungkan keputusan itu ke kejadian WebView2.
+'
+' Yang dibiarkan bawaan WebView2 (diputuskan sesudah uji, DA-18): unduhan, dialog cetak browser,
+' Layar penuh, menu klik kanan, dan navigasi di dalam bingkai (halaman bayar Midtrans, DA-17).
+Option Strict On
+Option Explicit On
+
+Imports System
+Imports System.Collections.Generic
+Imports System.Diagnostics
+Imports System.Drawing
+Imports System.Threading.Tasks
+Imports System.Windows.Forms
+Imports Microsoft.Web.WebView2.Core
+Imports Microsoft.Web.WebView2.WinForms
+
+Friend NotInheritable Class PosForm
+    Inherits Form
+
+    ' Lama menunggu jawaban halaman saat jendela ditutup (DA-22). Halaman yang tidak menjawab tidak
+    ' boleh menahan jendela.
+    Private Const CloseCheckTimeoutMs As Integer = 1500
+
+    Private ReadOnly _context As WindowContext
+    Private ReadOnly _startAddress As String
+    Private ReadOnly _isMain As Boolean
+    Private ReadOnly _clock As Stopwatch = Stopwatch.StartNew()
+    Private ReadOnly _recoveries As New List(Of Double)()
+
+    Private _view As WebView2 = Nothing
+    Private _environment As CoreWebView2Environment = Nothing
+    Private _ready As Boolean = False
+    Private _starting As Boolean = False
+    Private _closeAllowed As Boolean = False
+    Private _closeCheckRunning As Boolean = False
+    Private _documentTitle As String = ""
+
+    ' Alamat halaman terakhir yang selesai dimuat. HANYA di ingatan program (untuk membuka lagi
+    ' halaman yang sama sesudah proses browser mati); tidak pernah dicatat atau disimpan.
+    Private _lastAddress As String = ""
+
+    Friend Sub New(context As WindowContext, startAddress As String, isMain As Boolean)
+        _context = context
+        _startAddress = startAddress
+        _isMain = isMain
+        AutoScaleMode = AutoScaleMode.Dpi
+        BackColor = Color.White
+        MinimumSize = New Size(640, 480)
+        StartPosition = FormStartPosition.WindowsDefaultLocation
+        If isMain Then
+            Size = New Size(1280, 800)
+            WindowState = FormWindowState.Maximized
+        Else
+            Size = New Size(1200, 780)
+        End If
+        Try
+            Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath)
+        Catch
+        End Try
+        UpdateTitle()
+    End Sub
+
+    Protected Overrides Sub OnLoad(e As EventArgs)
+        MyBase.OnLoad(e)
+        StartView(_startAddress)
+    End Sub
+
+    ' ---------------------------------------------------------------- membuat komponen
+
+    Private Async Sub StartView(address As String)
+        If _starting Then Return
+        _starting = True
+        _ready = False
+        Dim failed As Boolean = False
+        Try
+            DisposeView()
+            Dim view As New WebView2() With {.Dock = DockStyle.Fill}
+            _view = view
+            Controls.Add(view)
+            Dim environment As CoreWebView2Environment = Await _context.EnvironmentAsync()
+            If IsDisposed OrElse view IsNot _view Then Return
+            Await view.EnsureCoreWebView2Async(environment)
+            If IsDisposed OrElse view IsNot _view Then Return
+            _environment = environment
+            Configure(view.CoreWebView2)
+            _ready = True
+            view.CoreWebView2.Navigate(address)
+            FocusView()
+        Catch ex As Exception
+            WindowLog.WriteError("komponen WebView2 tidak bisa disiapkan", ex)
+            failed = True
+        Finally
+            _starting = False
+        End Try
+        If failed AndAlso Not IsDisposed Then AskRetry("GamaPOS belum bisa dibuka.", address)
+    End Sub
+
+    Private Sub DisposeView()
+        Dim old As WebView2 = _view
+        _view = Nothing
+        _ready = False
+        If old Is Nothing Then Return
+        Try
+            Controls.Remove(old)
+        Catch
+        End Try
+        Try
+            old.Dispose()
+        Catch
+        End Try
+    End Sub
+
+    ' Setelan satu per satu: setelan yang belum dikenal Runtime lama di komputer itu melempar galat
+    ' ("No such interface supported", panduan versi WebView2) dan tidak boleh membatalkan yang lain.
+    Private Sub Apply(name As String, action As Action)
+        Try
+            action()
+        Catch ex As Exception
+            WindowLog.WriteError("setelan WebView2 tidak terpasang (" & name & ")", ex)
+        End Try
+    End Sub
+
+    Private Sub Configure(core As CoreWebView2)
+        Dim settings As CoreWebView2Settings = core.Settings
+        Dim devTools As Boolean = _context.Settings.DevTools
+
+        ' Keamanan (panduan "Develop secure WebView2 apps"): halaman tidak diberi jalan memanggil
+        ' program di komputer. ExecuteScript dari jendela ke halaman tetap jalan tanpa keduanya.
+        Apply("AreHostObjectsAllowed", Sub() settings.AreHostObjectsAllowed = False)
+        Apply("IsWebMessageEnabled", Sub() settings.IsWebMessageEnabled = False)
+        ' Alat pengembang mati, kecuali diminta setelan uji.
+        Apply("AreDevToolsEnabled", Sub() settings.AreDevToolsEnabled = devTools)
+        ' DA-12: tombol bawaan browser (F5 muat ulang, Ctrl+P, F3, F12, ...) dimatikan supaya tombolnya
+        ' sampai ke halaman. Tombol sunting (Ctrl+C/V/X/A/Z) tidak ikut mati.
+        Apply("AreBrowserAcceleratorKeysEnabled", Sub() settings.AreBrowserAcceleratorKeysEnabled = False)
+        ' Isi otomatis formulir dan simpan sandi mati: komputer kasir dipakai bergantian.
+        Apply("IsGeneralAutofillEnabled", Sub() settings.IsGeneralAutofillEnabled = False)
+        Apply("IsPasswordAutosaveEnabled", Sub() settings.IsPasswordAutosaveEnabled = False)
+        ' Tanda aplikasi di belakang pengenal browser bawaan (kata "Windows" tetap, tanpa "Mobi").
+        Apply("UserAgent", Sub()
+                               Dim agent As String = WindowRules.BuildUserAgent(settings.UserAgent, Program.AppVersion())
+                               If agent <> "" Then settings.UserAgent = agent
+                           End Sub)
+
+        AddHandler core.NavigationStarting, AddressOf OnNavigationStarting
+        AddHandler core.NewWindowRequested, AddressOf OnNewWindowRequested
+        AddHandler core.PermissionRequested, AddressOf OnPermissionRequested
+        AddHandler core.ProcessFailed, AddressOf OnProcessFailed
+        AddHandler core.NavigationCompleted, AddressOf OnNavigationCompleted
+        AddHandler core.DocumentTitleChanged, AddressOf OnDocumentTitleChanged
+
+        If devTools AndAlso _isMain Then Apply("OpenDevToolsWindow", Sub() core.OpenDevToolsWindow())
+    End Sub
+
+    ' ---------------------------------------------------------------- alamat dan tautan (DA-16, DA-17)
+
+    ' Menunda pekerjaan sampai kejadian WebView2 yang sedang berjalan selesai: jendela baru dan
+    ' browser biasa tidak dibuka dari dalam penangan kejadian.
+    Private Sub Later(action As Action)
+        Try
+            If IsDisposed OrElse Not IsHandleCreated Then Return
+            BeginInvoke(action)
+        Catch
+        End Try
+    End Sub
+
+    Private Sub OnNavigationStarting(sender As Object, e As CoreWebView2NavigationStartingEventArgs)
+        Dim address As String = e.Uri
+        Select Case WindowRules.ClassifyNavigation(address)
+            Case NavigationAction.Allow
+                Return
+            Case NavigationAction.OpenExternal
+                e.Cancel = True
+                Later(Sub() ExternalBrowser.Open(address))
+            Case Else
+                e.Cancel = True
+        End Select
+        ' Jendela kedua yang halaman pertamanya batal tidak dibiarkan kosong.
+        If Not _isMain AndAlso _lastAddress = "" Then Later(Sub() CloseWithoutAsking())
+    End Sub
+
+    Private Sub OnNewWindowRequested(sender As Object, e As CoreWebView2NewWindowRequestedEventArgs)
+        ' Selalu ditangani jendela: WebView2 tidak pernah membuka jendela pop-up bawaannya, yang
+        ' tidak terkunci alamatnya.
+        e.Handled = True
+        Dim address As String = e.Uri
+        Select Case WindowRules.ClassifyNewWindow(address, e.IsUserInitiated)
+            Case NewWindowAction.OpenInside
+                ' Jendela GamaPOS kedua dari lingkungan yang sama: login yang sama.
+                Later(Sub() _context.OpenWindow(address, False))
+            Case NewWindowAction.OpenExternal
+                Later(Sub() ExternalBrowser.Open(address))
+        End Select
+    End Sub
+
+    ' ---------------------------------------------------------------- izin (DA-15)
+
+    Private Sub OnPermissionRequested(sender As Object, e As CoreWebView2PermissionRequestedEventArgs)
+        Dim answer As PermissionAnswer = WindowRules.DecidePermission(e.PermissionKind.ToString(), e.Uri, _context.Start.PrimaryHost)
+        If answer <> PermissionAnswer.Allow Then Return   ' tidak dijawab: perilaku bawaan WebView2
+        e.State = CoreWebView2PermissionState.Allow
+        Try
+            ' Jawaban tidak disimpan di profil: tiap permintaan dijawab aturan jendela saat itu.
+            e.SavesInProfile = False
+        Catch
+        End Try
+    End Sub
+
+    ' ---------------------------------------------------------------- judul dan fokus (DA-13)
+
+    Private Sub OnDocumentTitleChanged(sender As Object, e As Object)
+        Try
+            _documentTitle = If(_view.CoreWebView2.DocumentTitle, "")
+        Catch
+            _documentTitle = ""
+        End Try
+        UpdateTitle()
+    End Sub
+
+    Private Sub UpdateTitle()
+        Text = WindowRules.BuildWindowTitle(_documentTitle, _context.Start.PrimaryHost, _context.Settings.Present,
+                                           _context.Start.OverrideResult)
+    End Sub
+
+    Private Sub OnNavigationCompleted(sender As Object, e As CoreWebView2NavigationCompletedEventArgs)
+        If e.IsSuccess Then
+            Dim address As String = CurrentAddress()
+            If WindowRules.IsAllowedTopLevel(address) Then _lastAddress = address
+        End If
+        FocusView()
+    End Sub
+
+    Private Function CurrentAddress() As String
+        Try
+            If _ready AndAlso _view IsNot Nothing AndAlso _view.CoreWebView2 IsNot Nothing Then Return If(_view.CoreWebView2.Source, "")
+        Catch
+        End Try
+        Return ""
+    End Function
+
+    ' Fokus dikembalikan ke halaman, supaya tombol F kasir jalan tanpa mengeklik halaman dulu.
+    Private Sub FocusView()
+        Try
+            If IsDisposed OrElse Not _ready OrElse _view Is Nothing OrElse _view.IsDisposed Then Return
+            If Form.ActiveForm IsNot Me Then Return
+            _view.Focus()
+        Catch
+        End Try
+    End Sub
+
+    Protected Overrides Sub OnActivated(e As EventArgs)
+        MyBase.OnActivated(e)
+        _context.NoteActivated(Me)
+        Later(Sub() FocusView())
+    End Sub
+
+    Protected Overrides Sub WndProc(ByRef m As Message)
+        ' DA-12: F10 dan Alt sendirian membuat Windows masuk ke mode menu jendela, sehingga tombol
+        ' berikutnya tidak sampai ke halaman. Jendela ini tidak punya menu; mode itu ditolak.
+        ' Alt+Spasi (menu sistem: pindah, ukuran, tutup) tetap jalan.
+        If m.Msg = NativeMethods.WM_SYSCOMMAND AndAlso (m.WParam.ToInt64() And &HFFF0L) = NativeMethods.SC_KEYMENU AndAlso
+           m.LParam.ToInt64() <> 32L Then
+            m.Result = IntPtr.Zero
+            Return
+        End If
+        Dim activate As Integer = NativeMethods.ActivateMessage()
+        If activate <> 0 AndAlso m.Msg = activate Then
+            _context.BringToFront()
+            m.Result = IntPtr.Zero
+            Return
+        End If
+        MyBase.WndProc(m)
+    End Sub
+
+    ' ---------------------------------------------------------------- mesin browser mati (DA-23)
+
+    Private Sub OnProcessFailed(sender As Object, e As CoreWebView2ProcessFailedEventArgs)
+        Dim kind As String = e.ProcessFailedKind.ToString()
+        Dim now As Double = _clock.Elapsed.TotalSeconds
+        _recoveries.RemoveAll(Function(t) now - t >= WindowRules.RecoveryWindow.TotalSeconds)
+        Dim action As RecoveryAction = WindowRules.DecideRecovery(kind, WindowRules.CountRecentRecoveries(_recoveries, now))
+        ' Hanya jenis proses dan tindakannya; tanpa alamat halaman.
+        WindowLog.Write("proses WebView2 berakhir: " & kind & " → " & action.ToString())
+        Select Case action
+            Case RecoveryAction.Reload
+                _recoveries.Add(now)
+                Later(Sub() ReloadPage())
+            Case RecoveryAction.Recreate
+                _recoveries.Add(now)
+                Later(Sub() RecreateView())
+            Case RecoveryAction.GiveUp
+                Later(Sub() AskRetry("GamaPOS berhenti menampilkan halaman.", RecoveryAddress()))
+        End Select
+    End Sub
+
+    Private Sub ReloadPage()
+        Try
+            If _ready AndAlso _view IsNot Nothing AndAlso Not _view.IsDisposed Then
+                _view.CoreWebView2.Reload()
+                Return
+            End If
+        Catch ex As Exception
+            WindowLog.WriteError("muat ulang gagal", ex)
+        End Try
+        RecreateView()
+    End Sub
+
+    ' Halaman yang dibuka lagi sesudah komponen dibuat ulang: halaman terakhir bila masih alamat yang
+    ' diizinkan, selain itu alamat awal jendela.
+    Private Function RecoveryAddress() As String
+        If WindowRules.IsAllowedTopLevel(_lastAddress) Then Return _lastAddress
+        Return _startAddress
+    End Function
+
+    Private Sub RecreateView()
+        ' Satu kematian proses bisa datang sebagai beberapa kabar; komponen dibuat ulang sekali saja.
+        If IsDisposed OrElse _starting Then Return
+        _context.DiscardEnvironment(_environment)
+        _environment = Nothing
+        StartView(RecoveryAddress())
+    End Sub
+
+    Private Sub AskRetry(message As String, address As String)
+        If IsDisposed Then Return
+        Dim again As Boolean
+        Using dialog As New ChoiceDialog(message, "Coba lagi", "Tutup")
+            again = (dialog.ShowDialog(Me) = DialogResult.Yes)
+        End Using
+        If IsDisposed Then Return
+        If again Then
+            _recoveries.Clear()
+            _context.ResetEnvironment()
+            _environment = Nothing
+            StartView(address)
+        Else
+            CloseWithoutAsking()
+        End If
+    End Sub
+
+    ' ---------------------------------------------------------------- menutup jendela (DA-22)
+
+    Private Sub CloseWithoutAsking()
+        If IsDisposed Then Return
+        _closeAllowed = True
+        Close()
+    End Sub
+
+    Protected Overrides Sub OnFormClosing(e As FormClosingEventArgs)
+        ' Hanya tombol tutup yang ditekan pengguna yang bertanya dulu. Windows dimatikan, program
+        ' dihentikan, atau Velopack menutup program: tidak ditahan.
+        If Not _closeAllowed AndAlso e.CloseReason = CloseReason.UserClosing Then
+            If _closeCheckRunning Then
+                e.Cancel = True
+            ElseIf WindowRules.ShouldAskPageAboutCart(CurrentAddress(), _context.Start.PrimaryHost) Then
+                e.Cancel = True
+                _closeCheckRunning = True
+                ConfirmClose()
+            End If
+        End If
+        MyBase.OnFormClosing(e)
+    End Sub
+
+    ' Bertanya ke HALAMAN (satu arah, jendela → halaman) apakah ada troli atau baris isian kasir yang
+    ' tersimpan; bila ada, bertanya ke kasir. Halaman tidak bisa memanggil apa pun di program ini.
+    Private Async Sub ConfirmClose()
+        Dim hasCart As Boolean = False
+        Try
+            Dim ask As Task(Of String) = _view.CoreWebView2.ExecuteScriptAsync(WindowRules.CartCheckScript)
+            Dim finished As Task = Await Task.WhenAny(ask, Task.Delay(CloseCheckTimeoutMs))
+            ' Asal halaman diperiksa LAGI saat jawaban diterima: selama menunggu, halaman bisa berpindah
+            ' (panduan keamanan WebView2 untuk hasil ExecuteScript).
+            If finished Is ask AndAlso ask.Status = TaskStatus.RanToCompletion AndAlso
+               WindowRules.ShouldAskPageAboutCart(CurrentAddress(), _context.Start.PrimaryHost) Then
+                hasCart = WindowRules.ParseCartCheckResult(ask.Result)
+            End If
+        Catch ex As Exception
+            WindowLog.WriteError("pemeriksaan troli gagal", ex)
+        End Try
+        _closeCheckRunning = False
+        If IsDisposed Then Return
+        If hasCart Then
+            Dim stay As Boolean
+            ' Tombol bawaan (Enter) = tetap di kasir; menutup butuh memilih "Tutup".
+            Using dialog As New ChoiceDialog("Masih ada troli yang belum dibayar.", "Kembali", "Tutup")
+                stay = (dialog.ShowDialog(Me) <> DialogResult.No)
+            End Using
+            If IsDisposed Then Return
+            If stay Then
+                FocusView()
+                Return
+            End If
+        End If
+        CloseWithoutAsking()
+    End Sub
+
+    Protected Overrides Sub OnFormClosed(e As FormClosedEventArgs)
+        MyBase.OnFormClosed(e)
+        DisposeView()
+        _context.OnWindowClosed(Me)
+    End Sub
+
+End Class

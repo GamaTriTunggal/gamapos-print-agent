@@ -1,0 +1,67 @@
+' Panggilan Windows yang dibutuhkan jendela GamaPOS. Tidak ada yang menyentuh printer atau driver.
+Option Strict On
+Option Explicit On
+
+Imports System
+Imports System.Runtime.InteropServices
+
+Friend Module NativeMethods
+
+    Friend Const WM_SYSCOMMAND As Integer = &H112
+    Friend Const SC_KEYMENU As Integer = &HF100
+    Friend Const SW_RESTORE As Integer = 9
+    Private Const ASFW_ANY As Integer = -1
+    Private ReadOnly HWND_BROADCAST As New IntPtr(&HFFFF)
+
+    <DllImport("user32.dll", CharSet:=CharSet.Unicode, SetLastError:=True)>
+    Private Function RegisterWindowMessage(name As String) As UInteger
+    End Function
+
+    <DllImport("user32.dll", SetLastError:=True)>
+    Private Function PostMessage(window As IntPtr, message As UInteger, wParam As IntPtr, lParam As IntPtr) As <MarshalAs(UnmanagedType.Bool)> Boolean
+    End Function
+
+    <DllImport("user32.dll")>
+    Private Function AllowSetForegroundWindow(processId As Integer) As <MarshalAs(UnmanagedType.Bool)> Boolean
+    End Function
+
+    <DllImport("user32.dll")>
+    Friend Function SetForegroundWindow(window As IntPtr) As <MarshalAs(UnmanagedType.Bool)> Boolean
+    End Function
+
+    <DllImport("user32.dll")>
+    Friend Function IsIconic(window As IntPtr) As <MarshalAs(UnmanagedType.Bool)> Boolean
+    End Function
+
+    <DllImport("user32.dll")>
+    Friend Function ShowWindow(window As IntPtr, command As Integer) As <MarshalAs(UnmanagedType.Bool)> Boolean
+    End Function
+
+    ' Pesan jendela terdaftar: "jendela GamaPOS yang sudah terbuka, tampillah ke depan". Nomornya
+    ' diberikan Windows per nama, sama untuk semua proses di sesi pengguna itu. 0 = gagal mendaftar.
+    Private _activateMessage As Integer = -1
+
+    Friend Function ActivateMessage() As Integer
+        If _activateMessage >= 0 Then Return _activateMessage
+        Try
+            _activateMessage = CInt(RegisterWindowMessage("GamaPOS_Window_Activate_v1"))
+        Catch
+            _activateMessage = 0
+        End Try
+        Return _activateMessage
+    End Function
+
+    ' Dipanggil proses jendela KEDUA: minta jendela yang sudah ada tampil ke depan. Proses ini
+    ' (dinyalakan klik ikon) punya hak menaruh jendela di depan; hak itu dilepas ke proses mana pun
+    ' sesaat, lalu pesannya disiarkan. Tidak membawa data apa pun.
+    Friend Sub RequestExistingWindowToFront()
+        Try
+            Dim message As Integer = ActivateMessage()
+            If message = 0 Then Return
+            AllowSetForegroundWindow(ASFW_ANY)
+            PostMessage(HWND_BROADCAST, CUInt(message), IntPtr.Zero, IntPtr.Zero)
+        Catch
+        End Try
+    End Sub
+
+End Module
