@@ -65,12 +65,12 @@ pembaruan.
   Pengaturan → Printer; tanpa salinan, agen yang sama mencetak ke printer utama Windows. Salinan sengaja tidak disaring
   dengan daftar printer terpasang saat agen menyala: agen menyala saat login dan daftar itu bisa belum lengkap, sehingga
   pemetaan yang benar ikut terbuang. Perilaku lain = putusan pemilik (aturan mutlak 3 `CLAUDE.md`).
-- **`printers.json` yang ADA tetapi kosong atau rusak menimpa salinan yang masih baik.** Aturannya "`printers.json` ada →
-  isinya yang menang": berkas 0 byte atau tidak terbaca (listrik padam tepat sesudah pemetaan disimpan atau dipulihkan —
-  penulisan tidak dipaksa ke cakram; atau berkas disunting tangan dengan salah ketik) tetap disalin ke salinan saat agen
-  menyala. Hasilnya semua peran kosong (cetak ke printer utama Windows, sama seperti 1.5.1 pada keadaan itu) dan
-  `Setup.exe` berikutnya tidak punya apa-apa untuk dipulihkan, sampai dipetakan ulang. Menahan salinan pada keadaan itu
-  menyimpang dari rancangan DA-45 dan menunggu putusan pemilik.
+- **`printers.json` yang ADA tetapi tidak terbaca tidak menimpa salinan.** Berkas 0 byte atau JSON rusak (listrik padam
+  tepat sesudah pemetaan disimpan — penulisan tidak dipaksa ke cakram; atau berkas disunting tangan dengan salah ketik)
+  diperlakukan agen sebagai "tanpa pemetaan". Saat agen menyala teks begitu tidak pernah disalin ke salinan; bila
+  salinannya layak dipakai, salinan itu dipulihkan menjadi `printers.json` (log `Config: printers.json tidak terbaca -
+  dipulihkan dari salinan (N peran)`). Pemetaan yang sengaja dikosongkan (`{}`) terbaca, jadi tetap menang dan salinan
+  ikut kosong.
 - **Tetap hilang** (tidak disalin): `logs\`, `jobs\`, `setup\`, `catalog\`, `debug.flag`, penanda pemulihan printer default.
   Log yang hilang berarti jejak sebelum `Setup.exe` tidak ada lagi di komputer itu.
 - Salinan bertahan lintas uninstall (folder yang sama dengan `device-id`): pasang lagi sesudah uninstall = pemetaan lama

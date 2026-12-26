@@ -11,8 +11,9 @@
 ' Rancangan: letak printers.json TETAP. Yang ditambah hanya SALINANNYA di
 ' %APPDATA%\GamaPrintAgent\printers.backup.json (AppPaths.ConfigBackupPath):
 '   - tiap kali printers.json berhasil disimpan, salinan diperbarui (Printers.vb);
-'   - saat agen pertama menyala: printers.json tidak ada + salinan layak dipakai → dipulihkan;
-'     printers.json ada → isinya yang menang dan salinan disamakan; selain itu tidak berbuat apa-apa.
+'   - saat agen pertama menyala: printers.json tidak ada (atau tidak terbaca sebagai pemetaan) +
+'     salinan layak dipakai → dipulihkan; printers.json ada dan terbaca → isinya yang menang dan
+'     salinan disamakan; selain itu tidak berbuat apa-apa.
 ' Salinan hanya memuat nama printer per peran — tidak ada isi nota atau data pelanggan. jobs, logs,
 ' setup, catalog, debug.flag, dan penanda pulih default printer TIDAK disalin.
 '
@@ -33,7 +34,7 @@ Imports Newtonsoft.Json
 ' Apa yang dilakukan agen pertama saat menyala terhadap printers.json dan salinannya.
 Friend Enum ConfigStartupAction
     None            ' tidak berbuat apa-apa
-    RestoreConfig   ' printers.json tidak ada, salinan layak dipakai → salinan menjadi printers.json
+    RestoreConfig   ' printers.json tidak ada atau tidak terbaca, salinan layak dipakai → salinan menjadi printers.json
     RefreshBackup   ' printers.json ada → isinya yang menang; salinan belum ada atau berbeda → disamakan
 End Enum
 
@@ -74,13 +75,18 @@ Module ConfigBackup
     ' dikumpulkan SyncAtStartup. configText Nothing padahal berkasnya ada = isinya tidak diketahui →
     ' tidak berbuat apa-apa. backupText Nothing padahal berkasnya ada = salinan tidak terbaca →
     ' dianggap berbeda (ditulis ulang) bila printers.json ada, dan tidak layak dipakai bila tidak ada.
-    ' Keterbatasan yang diketahui: printers.json yang ADA tetapi kosong atau rusak tetap "menang" dan
-    ' menimpa salinan yang masih baik (rancangan DA-45 apa adanya; dicatat di docs/RELEASE.md bagian
-    ' "Hal yang diketahui"). Menahan salinan pada keadaan itu = putusan pemilik, bukan perbaikan diam-diam.
+    ' printers.json yang ADA tetapi tidak terbaca sebagai pemetaan (0 byte sesudah listrik padam, JSON
+    ' rusak) diperlakukan agen sebagai "tanpa pemetaan" (Printers.Map). Teks begitu TIDAK pernah
+    ' disalin ke salinan; bila salinannya layak dipakai, salinan itu dipulihkan, sama seperti saat
+    ' printers.json tidak ada. Pemetaan yang sengaja dikosongkan (`{}`) terbaca, jadi tetap menang.
     Friend Function DecideStartupAction(configExists As Boolean, configText As String,
                                         backupExists As Boolean, backupText As String) As ConfigStartupAction
         If configExists Then
             If configText Is Nothing Then Return ConfigStartupAction.None
+            If ParseRoleMap(configText) Is Nothing Then
+                If backupExists AndAlso IsUsableBackup(backupText) Then Return ConfigStartupAction.RestoreConfig
+                Return ConfigStartupAction.None
+            End If
             If Not backupExists Then Return ConfigStartupAction.RefreshBackup
             If Not String.Equals(configText, backupText, StringComparison.Ordinal) Then Return ConfigStartupAction.RefreshBackup
             Return ConfigStartupAction.None
@@ -112,7 +118,7 @@ Module ConfigBackup
             Select Case DecideStartupAction(configExists, configText, backupExists, backupText)
                 Case ConfigStartupAction.RestoreConfig
                     WriteAtomic(configPath, backupText)
-                    Emit(log, "printers.json tidak ada - dipulihkan dari salinan (" &
+                    Emit(log, "printers.json " & If(configExists, "tidak terbaca", "tidak ada") & " - dipulihkan dari salinan (" &
                               MappedRoleCount(ParseRoleMap(backupText)).ToString(Globalization.CultureInfo.InvariantCulture) & " peran).")
                     Return ConfigStartupAction.RestoreConfig
                 Case ConfigStartupAction.RefreshBackup

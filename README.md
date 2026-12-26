@@ -209,8 +209,8 @@ pun. Sejak 1.6.0 pemetaan printer bertahan lewat salinannya; letak `printers.jso
   dari komputer lain atau dari printer yang sudah dilepas membuat cetak peran itu DITOLAK (`PRINTER_NOT_FOUND`; label QR:
   `Printer QRLABEL … tidak ditemukan`) sampai dipetakan ulang di Pengaturan → Printer — bukan jatuh ke printer default
   Windows seperti peran yang tidak dipetakan.
-- `printers.json` yang ada tetapi kosong atau rusak tetap "menang": saat agen menyala isinya disalin ke salinan, sehingga
-  salinan yang masih baik ikut hilang (rincian dan alasannya: `docs/RELEASE.md` §Hal yang diketahui).
+- `printers.json` yang ada tetapi tidak terbaca (0 byte, JSON rusak) tidak menimpa salinan: saat agen menyala salinan
+  yang layak dipakai dipulihkan menjadi `printers.json` (rincian: `docs/RELEASE.md` §Hal yang diketahui).
 - Mengosongkan pemetaan dengan sengaja = simpan semua peran kosong (`POST /printers/config`; salinan ikut kosong dan
   tidak dipulihkan). Menghapus `printers.json` dengan tangan saja tidak cukup: salinan memulihkannya saat agen menyala
   berikutnya; hapus kedua berkas. Salinan bertahan lintas uninstall, seperti `device-id`.

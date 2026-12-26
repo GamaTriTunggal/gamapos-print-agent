@@ -78,7 +78,12 @@ Module ConfigBackupTests
         ExpectDecision("ada, salinan berbeda", True, Mapped, True, OtherMapped, ConfigStartupAction.RefreshBackup)
         ExpectDecision("ada, salinan tidak terbaca", True, Mapped, True, Nothing, ConfigStartupAction.RefreshBackup)
         ExpectDecision("ada dan dikosongkan, salinan lama berisi", True, "{}", True, Mapped, ConfigStartupAction.RefreshBackup)
-        ExpectDecision("ada tetapi rusak, salinan berisi", True, "bukan json", True, Mapped, ConfigStartupAction.RefreshBackup)
+        ' printers.json ada tetapi tidak terbaca sebagai pemetaan: tidak pernah disalin ke salinan; salinan
+        ' yang layak dipakai dipulihkan (0 byte sesudah listrik padam = kasus nyatanya).
+        ExpectDecision("ada tetapi rusak, salinan berisi", True, "bukan json", True, Mapped, ConfigStartupAction.RestoreConfig)
+        ExpectDecision("ada tetapi 0 byte, salinan berisi", True, "", True, Mapped, ConfigStartupAction.RestoreConfig)
+        ExpectDecision("ada tetapi rusak, salinan belum ada", True, "bukan json", False, Nothing, ConfigStartupAction.None)
+        ExpectDecision("ada tetapi rusak, salinan kosong", True, "bukan json", True, "{}", ConfigStartupAction.None)
         ExpectDecision("ada tetapi rusak, salinan sama rusaknya", True, "bukan json", True, "bukan json", ConfigStartupAction.None)
         ExpectDecision("ada, isinya tidak terbaca, salinan berisi", True, Nothing, True, Mapped, ConfigStartupAction.None)
         ExpectDecision("ada, isinya tidak terbaca, salinan belum ada", True, Nothing, False, Nothing, ConfigStartupAction.None)
@@ -168,6 +173,16 @@ Module ConfigBackupTests
             File.WriteAllText(backup, "{""CASHIER"":", New UTF8Encoding(False))
             ExpectAction("salinan rusak", ConfigBackup.SyncAtStartup(config, backup, log), ConfigStartupAction.None)
             If File.Exists(config) Then Throw New InvalidOperationException("Salinan rusak dipulihkan menjadi printers.json.")
+
+            ' printers.json 0 byte (listrik padam sesudah simpan): salinan yang baik dipulihkan, bukan ditimpa.
+            File.WriteAllText(backup, Mapped, New UTF8Encoding(False))
+            Directory.CreateDirectory(localDir)
+            File.WriteAllText(config, "", New UTF8Encoding(False))
+            ExpectAction("printers.json 0 byte", ConfigBackup.SyncAtStartup(config, backup, log), ConfigStartupAction.RestoreConfig)
+            If File.ReadAllText(config) <> Mapped Then Throw New InvalidOperationException("printers.json 0 byte tidak dipulihkan dari salinan.")
+            If File.ReadAllText(backup) <> Mapped Then Throw New InvalidOperationException("Salinan berubah saat memulihkan printers.json 0 byte.")
+            ExpectLastLog("log pulih dari 0 byte", logs, "printers.json tidak terbaca - dipulihkan dari salinan (2 peran).")
+            File.Delete(config)
 
             ' Berkas sementara sisa proses yang mati di tengah tulis tidak menghalangi dan tidak tersisa.
             File.WriteAllText(backup, Mapped, New UTF8Encoding(False))
