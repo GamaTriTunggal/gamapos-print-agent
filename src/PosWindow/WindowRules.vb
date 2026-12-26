@@ -60,6 +60,22 @@ Friend Enum RuntimeInstallOutcome
     StillRunning    ' pemasang belum selesai dalam batas waktu dan masih berjalan: tombol pasang tidak dinyalakan lagi
 End Enum
 
+' Bagaimana pemasang resmi WebView2 berakhir, dilihat dari jendela. Kode keluar pemasang hanya berarti
+' pada Exited; dua keadaan lain BUKAN kode keluar (dulu ditulis sebagai kode buatan -1 dan -2, yang
+' bisa bertabrakan dengan kode keluar pemasang sungguhan).
+Friend Enum InstallerRun
+    Exited          ' pemasang berakhir sendiri; kode keluarnya berlaku
+    NotStarted      ' pemasang tidak menyala
+    TimedOut        ' pemasang belum berakhir dalam batas tunggu (masih berjalan)
+End Enum
+
+' Catatan sekali-per-jendela tentang halaman pertamanya (WindowRules.DecideFirstPageNote).
+Friend Enum FirstPageNote
+    None            ' tidak ada yang dicatat
+    Loaded          ' halaman pertama BERHASIL dimuat
+    Failed          ' navigasi selesai tanpa halaman (jaringan, server, dibatalkan)
+End Enum
+
 ' Setelan UJI jendela (berkas `window-test-settings.txt`). Tanpa berkas itu semua bernilai bawaan.
 Friend NotInheritable Class WindowTestSettings
     ' True bila berkas setelan uji ada (walau kosong): judul jendela menandainya.
@@ -69,7 +85,62 @@ Friend NotInheritable Class WindowTestSettings
     Friend Property LocalNetworkChecks As Boolean
     Friend Property DevTools As Boolean
     ' Sekian pembuatan komponen WebView2 PERTAMA di proses itu digagalkan dengan sengaja (0 = tidak ada).
+    ' Kegagalannya dilempar SEBELUM lingkungan WebView2 diminta: tidak ada proses browser yang dibuat.
     Friend Property FailViewStarts As Integer
+    ' Sekian permintaan halaman PERTAMA di proses itu digagalkan dengan sengaja (0 = tidak ada).
+    ' Kegagalannya dilempar di tempat Navigate, SESUDAH lingkungan dan komponen sungguhan jadi.
+    Friend Property FailNavigations As Integer
+End Class
+
+' Keadaan pembuatan komponen WebView2 satu jendela (PosForm.StartView): "siap" dan jatah
+' coba-lagi-sendiri. Murni (tanpa WebView2, tanpa jam), supaya aturannya teruji tanpa jendela:
+'   - "siap" baru benar sesudah halaman BERHASIL diminta (RequestPage), bukan sesudah komponen jadi:
+'     bila permintaan halaman yang gagal, percobaan ulang tetap berjalan (dulu batal diam-diam karena
+'     "siap" sudah benar, dan jendela kosong tanpa pesan);
+'   - jatah coba-lagi dipulihkan pada saat yang sama, tidak lebih awal: kegagalan di langkah permintaan
+'     halaman ikut mengurangi jatah sampai pengguna ditanya;
+'   - tiap kegagalan mengurangi jatah (WindowRules.MaxStartRetries, jeda membesar); jatah habis =
+'     pengguna ditanya, dan tiap kegagalan berikutnya langsung ditanyakan sampai halaman berhasil diminta.
+Friend NotInheritable Class ViewStartState
+    Private _ready As Boolean = False
+    Private _retriesUsed As Integer = 0
+
+    ' Komponen jadi DAN halamannya sudah diminta.
+    Friend ReadOnly Property Ready As Boolean
+        Get
+            Return _ready
+        End Get
+    End Property
+
+    ' Percobaan ulang sendiri yang sudah dipakai sejak halaman terakhir berhasil diminta.
+    Friend ReadOnly Property RetriesUsed As Integer
+        Get
+            Return _retriesUsed
+        End Get
+    End Property
+
+    ' Pembuatan komponen dimulai, atau komponennya dibuang.
+    Friend Sub MarkNotReady()
+        _ready = False
+    End Sub
+
+    ' Meminta halaman lewat `navigate` (CoreWebView2.Navigate). HANYA bila `navigate` tidak melempar:
+    ' jendela siap dan jatah coba-lagi pulih. Bila melempar, galatnya diteruskan ke pemanggil dan
+    ' keadaan tidak berubah.
+    Friend Sub RequestPage(navigate As Action)
+        navigate()
+        _ready = True
+        _retriesUsed = 0
+    End Sub
+
+    ' Pembuatan komponen (atau permintaan halamannya) gagal. Mengembalikan jeda sebelum dicoba lagi
+    ' sendiri (milidetik; satu jatah terpakai), atau 0 = jatah habis, pengguna ditanya.
+    Friend Function NoteFailure() As Integer
+        _ready = False
+        Dim delayMs As Integer = WindowRules.StartRetryDelayMs(_retriesUsed + 1)
+        If delayMs > 0 Then _retriesUsed += 1
+        Return delayMs
+    End Function
 End Class
 
 ' Alamat awal yang berlaku sesudah setelan uji diperiksa.
@@ -134,13 +205,8 @@ Friend Module WindowRules
     ' selesai (kode 0, Runtime naik 158 → 159) pembuatan komponen pertama gagal seketika (0x80004004).
     Friend Const MaxStartRetries As Integer = 3
 
-    ' Setelan uji `fail_view_starts`: paling banyak sekian pembuatan komponen yang digagalkan.
+    ' Setelan uji `fail_view_starts` dan `fail_navigations`: paling banyak sekian kegagalan buatan.
     Friend Const MaxSimulatedStartFailures As Integer = 10
-
-    ' Kode keluar buatan jendela untuk pemasang WebView2 (bukan kode dari pemasangnya): pemasang tidak
-    ' menyala, dan pemasang belum selesai dalam batas waktu (masih berjalan).
-    Friend Const InstallerNotStartedCode As Integer = -1
-    Friend Const InstallerTimedOutCode As Integer = -2
 
     ' Jeda sebelum percobaan ulang ke-`attempt` (1, 2, 3 → 1, 2, 4 detik). 0 = tidak dicoba lagi.
     Friend Function StartRetryDelayMs(attempt As Integer) As Integer
@@ -350,17 +416,21 @@ Friend Module WindowRules
 
     ' ---------------------------------------------------------------- komputer tanpa WebView2 (DA-25)
 
-    ' Hasil pemasang resmi WebView2. `runtimeFound` = WebView2 Runtime terbaca SESUDAH pemasang berakhir
-    ' (atau sesudah batas tunggunya lewat).
+    ' Hasil pemasang resmi WebView2. `run` = bagaimana pemasang berakhir; `exitCode` = kode keluarnya,
+    ' hanya dibaca bila `run` = Exited (pemasang yang tidak menyala atau belum berakhir tidak punya kode
+    ' keluar, dan kode keluar sungguhan berapa pun tidak pernah berarti "masih berjalan").
+    ' `runtimeFound` = WebView2 Runtime terbaca SESUDAH pemasang berakhir (atau sesudah batas tunggunya lewat).
     '   - Komputer yang sungguh tanpa WebView2: yang menentukan adalah Runtime yang terbaca, apa pun kode
     '     keluar pemasangnya (kode bukan nol dengan Runtime terbaca tetap berarti jendela bisa dibuat).
     '   - Keadaan tanpa WebView2 yang hanya DITIRU (setelan uji): Runtime selalu terbaca, jadi buktinya
-    '     kode keluar 0.
+    '     pemasang berakhir dengan kode keluar 0.
     '   - Tidak siap dan pemasang masih berjalan (batas tunggu lewat): tombol pasang tidak dinyalakan
     '     lagi, supaya pemasang kedua tidak berjalan bersamaan dengan yang pertama.
-    Friend Function DecideInstallOutcome(exitCode As Integer, runtimeFound As Boolean, simulatedMissing As Boolean) As RuntimeInstallOutcome
-        If runtimeFound AndAlso (exitCode = 0 OrElse Not simulatedMissing) Then Return RuntimeInstallOutcome.Ready
-        If exitCode = InstallerTimedOutCode Then Return RuntimeInstallOutcome.StillRunning
+    Friend Function DecideInstallOutcome(run As InstallerRun, exitCode As Integer, runtimeFound As Boolean,
+                                         simulatedMissing As Boolean) As RuntimeInstallOutcome
+        Dim cleanExit As Boolean = (run = InstallerRun.Exited AndAlso exitCode = 0)
+        If runtimeFound AndAlso (cleanExit OrElse Not simulatedMissing) Then Return RuntimeInstallOutcome.Ready
+        If run = InstallerRun.TimedOut Then Return RuntimeInstallOutcome.StillRunning
         Return RuntimeInstallOutcome.Failed
     End Function
 
@@ -394,6 +464,9 @@ Friend Module WindowRules
     '   devtools=1                                   alat pengembang, untuk memeriksa halaman saat uji
     '   fail_view_starts=2                           gagalkan sekian pembuatan komponen WebView2 pertama
     '                                                (1 sampai 10), untuk menguji coba-lagi-sendiri
+    '   fail_navigations=1                           gagalkan sekian permintaan halaman pertama (1 sampai
+    '                                                10) SESUDAH komponennya jadi, untuk menguji bahwa
+    '                                                kegagalan di langkah itu ikut dicoba lagi
     Friend Function ParseTestSettings(text As String) As WindowTestSettings
         Dim settings As New WindowTestSettings()
         If text Is Nothing Then Return settings
@@ -411,6 +484,7 @@ Friend Module WindowRules
                 Case "local_network_checks" : settings.LocalNetworkChecks = IsTruthy(value)
                 Case "devtools" : settings.DevTools = IsTruthy(value)
                 Case "fail_view_starts" : settings.FailViewStarts = ParseCount(value, MaxSimulatedStartFailures)
+                Case "fail_navigations" : settings.FailNavigations = ParseCount(value, MaxSimulatedStartFailures)
             End Select
         Next
         Return settings
@@ -498,6 +572,26 @@ Friend Module WindowRules
         If host = "" Then Return UnknownHostLabel
         Return host
     End Function
+
+    ' Catatan "halaman pertama" (sekali per jendela), diputuskan tiap satu navigasi halaman utama selesai.
+    ' `isSuccess` = CoreWebView2NavigationCompletedEventArgs.IsSuccess; `shownAddress` = alamat yang tampil
+    ' sesudahnya (hanya untuk memutuskan; tidak pernah dicatat).
+    '   - Loaded: navigasi BERHASIL dan yang tampil halaman yang boleh menjadi halaman utama jendela.
+    '     Dicatat sekali; sesudah itu tidak ada catatan lagi. Hanya baris inilah bukti "halaman dimuat".
+    '   - Failed: navigasi selesai TANPA berhasil (tanpa jaringan, server menolak, dibatalkan) sebelum
+    '     ada halaman yang dimuat. Dicatat sekali; halaman yang berhasil sesudahnya tetap dicatat Loaded.
+    '   - Navigasi berhasil ke alamat yang bukan halaman (dokumen kosong) tidak dicatat sama sekali.
+    Friend Function DecideFirstPageNote(isSuccess As Boolean, shownAddress As String, loadedNoted As Boolean,
+                                        failedNoted As Boolean) As FirstPageNote
+        If loadedNoted Then Return FirstPageNote.None
+        If isSuccess Then Return If(IsAllowedTopLevel(shownAddress), FirstPageNote.Loaded, FirstPageNote.None)
+        Return If(failedNoted, FirstPageNote.None, FirstPageNote.Failed)
+    End Function
+
+    ' Teks kedua catatan itu, tanpa alamat halaman. Smoke CI menuntut FirstPageLoadedText sebagai bukti
+    ' halaman dimuat dan tidak menerima FirstPageFailedText; keduanya sengaja tidak saling memuat.
+    Friend Const FirstPageLoadedText As String = "halaman pertama dimuat"
+    Friend Const FirstPageFailedText As String = "halaman pertama gagal dimuat"
 
     ' Judul jendela. Di jendela percobaan dan bila berkas setelan uji ada, host halaman yang tampil
     ' (TitleHost) selalu ditulis, supaya potret layar menunjukkan jendela itu sedang menampilkan apa.

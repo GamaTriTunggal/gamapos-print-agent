@@ -23,11 +23,18 @@ Friend NotInheritable Class WindowContext
     Private ReadOnly _sinceActivation As New Stopwatch()
     ' Setelan uji `fail_view_starts`: sisa pembuatan komponen yang masih digagalkan dengan sengaja.
     Private _simulatedStartFailuresLeft As Integer = 0
+    ' Setelan uji `fail_navigations`: sisa permintaan halaman yang masih digagalkan dengan sengaja.
+    Private _simulatedNavigationFailuresLeft As Integer = 0
+    ' Berapa kali lingkungan WebView2 dibuat di proses ini (untuk catatan).
+    Private _environmentsCreated As Integer = 0
 
     Friend Sub New(settings As WindowTestSettings, start As WindowStart)
         _settings = settings
         _start = start
-        If settings IsNot Nothing Then _simulatedStartFailuresLeft = settings.FailViewStarts
+        If settings IsNot Nothing Then
+            _simulatedStartFailuresLeft = settings.FailViewStarts
+            _simulatedNavigationFailuresLeft = settings.FailNavigations
+        End If
         OpenWindow(start.Url, True)
     End Sub
 
@@ -57,7 +64,12 @@ Friend NotInheritable Class WindowContext
         ' DA-15 (setelan uji): pemeriksaan jaringan lokal WebView2 masih mati secara bawaan; dinyalakan
         ' dengan saklar fitur ini supaya jawaban izin jendela bisa diuji sebelum Microsoft menyalakannya.
         If _settings.LocalNetworkChecks Then options.AdditionalBrowserArguments = WindowRules.LocalNetworkChecksArgument
-        Return Await CoreWebView2Environment.CreateAsync(Nothing, WindowPaths.UserDataFolder(), options)
+        Dim environment As CoreWebView2Environment = Await CoreWebView2Environment.CreateAsync(Nothing, WindowPaths.UserDataFolder(), options)
+        ' Satu baris tiap lingkungan jadi (hitungan saja, tanpa jalur): dari sini terbaca apakah percobaan
+        ' ulang benar-benar membuat lingkungan baru, bukan memakai lagi yang lama (dituntut smoke CI).
+        _environmentsCreated += 1
+        WindowLog.Write("lingkungan WebView2 dibuat (ke-" & _environmentsCreated.ToString() & " di proses ini)")
+        Return environment
     End Function
 
     ' Proses browser mati: lingkungan lama dibuang supaya jendela yang memulihkan diri memakai yang baru.
@@ -76,7 +88,16 @@ Friend NotInheritable Class WindowContext
         Return True
     End Function
 
-    ' Komponen gagal disiapkan dan pengguna memilih "Coba lagi": lingkungan dibuat dari awal.
+    ' Setelan uji `fail_navigations`: True = permintaan halaman yang ini digagalkan dengan sengaja.
+    ' Tanpa berkas setelan uji hitungannya nol dan jawabannya selalu False.
+    Friend Function TakeSimulatedNavigationFailure() As Boolean
+        If _simulatedNavigationFailuresLeft <= 0 Then Return False
+        _simulatedNavigationFailuresLeft -= 1
+        Return True
+    End Function
+
+    ' Komponen gagal disiapkan (percobaan ulang sendiri, atau pengguna memilih "Coba lagi"):
+    ' lingkungan dibuat dari awal.
     Friend Sub ResetEnvironment()
         _environmentTask = Nothing
     End Sub

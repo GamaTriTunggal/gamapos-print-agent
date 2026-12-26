@@ -33,8 +33,10 @@ Module WindowRulesTests
         CheckCartQuestion()
         CheckRecovery()
         CheckInstallOutcome()
+        CheckFirstPageNote()
+        CheckViewStartState()
         Console.WriteLine("Window rules (DA-10/15/16/17/22/23) on " & RuntimeInformation.FrameworkDescription &
-                          ": address lock, trial fence (production host is not a window page, not a start address, never the primary host), title shows the shown page's host, new-tab links, loopback permission for the primary host only, test settings, staging-only default, user agent token, taskbar id, cart question, process recovery and WebView2 installer outcome passed (no window, no WebView2).")
+                          ": address lock, trial fence (production host is not a window page, not a start address, never the primary host), title shows the shown page's host, new-tab links, loopback permission for the primary host only, test settings, staging-only default, user agent token, taskbar id, cart question, process recovery, WebView2 installer outcome (a real exit code never means 'still running'), first-page note (loaded only on a successful navigation) and view start state (ready and retry budget only after the page request succeeded) passed (no window, no WebView2).")
     End Sub
 
     Private Sub Fail(message As String)
@@ -236,10 +238,10 @@ Module WindowRulesTests
     Private Sub CheckTestSettings()
         Dim missing As WindowTestSettings = ParseTestSettings(Nothing)
         If missing.Present OrElse missing.StartUrl <> "" OrElse missing.SimulateMissingRuntime OrElse
-           missing.LocalNetworkChecks OrElse missing.DevTools OrElse missing.FailViewStarts <> 0 Then Fail("Tanpa berkas setelan uji harus semua bawaan.")
+           missing.LocalNetworkChecks OrElse missing.DevTools OrElse missing.FailViewStarts <> 0 OrElse missing.FailNavigations <> 0 Then Fail("Tanpa berkas setelan uji harus semua bawaan.")
         Dim empty As WindowTestSettings = ParseTestSettings("")
         If Not empty.Present OrElse empty.StartUrl <> "" OrElse empty.SimulateMissingRuntime OrElse empty.LocalNetworkChecks OrElse empty.DevTools OrElse
-           empty.FailViewStarts <> 0 Then
+           empty.FailViewStarts <> 0 OrElse empty.FailNavigations <> 0 Then
             Fail("Berkas setelan uji kosong salah dibaca.")
         End If
         Dim text As String = ChrW(&HFEFF) & "# setelan uji" & vbCrLf &
@@ -254,7 +256,7 @@ Module WindowRulesTests
         Dim parsed As WindowTestSettings = ParseTestSettings(text)
         If Not parsed.Present OrElse parsed.StartUrl <> "https://staging.gamapos.id/pos/cashier" OrElse
            Not parsed.SimulateMissingRuntime OrElse Not parsed.LocalNetworkChecks OrElse Not parsed.DevTools OrElse
-           parsed.FailViewStarts <> 0 Then
+           parsed.FailViewStarts <> 0 OrElse parsed.FailNavigations <> 0 Then
             Fail("Berkas setelan uji salah dibaca.")
         End If
         ' fail_view_starts: hanya bilangan bulat 1 sampai 10 yang ditulis dengan angka; selain itu
@@ -274,10 +276,30 @@ Module WindowRulesTests
             If counted.FailViewStarts <> scenario.Expected Then
                 Fail("Setelan uji '" & scenario.Line & "' terbaca " & counted.FailViewStarts.ToString() & ", seharusnya " & scenario.Expected.ToString())
             End If
-            If counted.SimulateMissingRuntime OrElse counted.LocalNetworkChecks OrElse counted.DevTools OrElse counted.StartUrl <> "" Then
+            If counted.SimulateMissingRuntime OrElse counted.LocalNetworkChecks OrElse counted.DevTools OrElse counted.StartUrl <> "" OrElse
+               counted.FailNavigations <> 0 Then
                 Fail("Setelan fail_view_starts mengubah setelan lain: " & scenario.Line)
             End If
         Next
+        ' fail_navigations: aturan angka yang sama, setelan tersendiri (kegagalan buatan di tempat
+        ' Navigate, sesudah komponen jadi); keduanya bisa diisi bersama tanpa saling mengubah.
+        For Each scenario In {
+            (Line:="fail_navigations=1", Expected:=1), (Line:="FAIL_NAVIGATIONS = 3 ", Expected:=3),
+            (Line:="fail_navigations=10", Expected:=10), (Line:="fail_navigations=0", Expected:=0),
+            (Line:="fail_navigations=11", Expected:=0), (Line:="fail_navigations=-1", Expected:=0),
+            (Line:="fail_navigations=ya", Expected:=0), (Line:="fail_navigations=", Expected:=0),
+            (Line:="#fail_navigations=1", Expected:=0), (Line:="fail_navigation=1", Expected:=0)}
+            Dim counted As WindowTestSettings = ParseTestSettings(scenario.Line)
+            If counted.FailNavigations <> scenario.Expected Then
+                Fail("Setelan uji '" & scenario.Line & "' terbaca " & counted.FailNavigations.ToString() & ", seharusnya " & scenario.Expected.ToString())
+            End If
+            If counted.FailViewStarts <> 0 OrElse counted.SimulateMissingRuntime OrElse counted.LocalNetworkChecks OrElse counted.DevTools OrElse
+               counted.StartUrl <> "" Then
+                Fail("Setelan fail_navigations mengubah setelan lain: " & scenario.Line)
+            End If
+        Next
+        Dim both As WindowTestSettings = ParseTestSettings("fail_view_starts=2" & vbLf & "fail_navigations=1")
+        If both.FailViewStarts <> 2 OrElse both.FailNavigations <> 1 Then Fail("Dua setelan kegagalan buatan saling mengubah.")
         Dim off As WindowTestSettings = ParseTestSettings("simulate_missing_webview2=0" & vbLf & "local_network_checks=tidak" & vbLf &
                                                           "devtools=" & vbLf & "#devtools=1" & vbLf & "start_url=")
         If off.SimulateMissingRuntime OrElse off.LocalNetworkChecks OrElse off.DevTools OrElse off.StartUrl <> "" Then
@@ -447,31 +469,137 @@ Module WindowRulesTests
     ' adalah Runtime yang terbaca sesudah pemasang; bila keadaan itu hanya ditiru, kode keluar 0; dan
     ' pemasang yang masih berjalan sesudah batas tunggu tidak menyalakan tombol pasang lagi.
     Private Sub CheckInstallOutcome()
-        If InstallerNotStartedCode <> -1 OrElse InstallerTimedOutCode <> -2 Then Fail("Kode buatan pemasang berubah.")
+        Const Exited As InstallerRun = InstallerRun.Exited
+        Const NotStarted As InstallerRun = InstallerRun.NotStarted
+        Const TimedOut As InstallerRun = InstallerRun.TimedOut
         For Each scenario In {
-            (Code:=0, Found:=True, Simulated:=False, Expected:=RuntimeInstallOutcome.Ready),
-            (Code:=0, Found:=True, Simulated:=True, Expected:=RuntimeInstallOutcome.Ready),
-            (Code:=0, Found:=False, Simulated:=False, Expected:=RuntimeInstallOutcome.Failed),
-            (Code:=0, Found:=False, Simulated:=True, Expected:=RuntimeInstallOutcome.Failed),
-            (Code:=1, Found:=True, Simulated:=False, Expected:=RuntimeInstallOutcome.Ready),
-            (Code:=-2147219187, Found:=True, Simulated:=False, Expected:=RuntimeInstallOutcome.Ready),
-            (Code:=1, Found:=True, Simulated:=True, Expected:=RuntimeInstallOutcome.Failed),
-            (Code:=-2147219187, Found:=True, Simulated:=True, Expected:=RuntimeInstallOutcome.Failed),
-            (Code:=1, Found:=False, Simulated:=False, Expected:=RuntimeInstallOutcome.Failed),
-            (Code:=1, Found:=False, Simulated:=True, Expected:=RuntimeInstallOutcome.Failed),
-            (Code:=InstallerNotStartedCode, Found:=False, Simulated:=False, Expected:=RuntimeInstallOutcome.Failed),
-            (Code:=InstallerNotStartedCode, Found:=True, Simulated:=True, Expected:=RuntimeInstallOutcome.Failed),
-            (Code:=InstallerNotStartedCode, Found:=True, Simulated:=False, Expected:=RuntimeInstallOutcome.Ready),
-            (Code:=InstallerTimedOutCode, Found:=False, Simulated:=False, Expected:=RuntimeInstallOutcome.StillRunning),
-            (Code:=InstallerTimedOutCode, Found:=False, Simulated:=True, Expected:=RuntimeInstallOutcome.StillRunning),
-            (Code:=InstallerTimedOutCode, Found:=True, Simulated:=True, Expected:=RuntimeInstallOutcome.StillRunning),
-            (Code:=InstallerTimedOutCode, Found:=True, Simulated:=False, Expected:=RuntimeInstallOutcome.Ready)}
-            Dim actual As RuntimeInstallOutcome = DecideInstallOutcome(scenario.Code, scenario.Found, scenario.Simulated)
+            (Run:=Exited, Code:=0, Found:=True, Simulated:=False, Expected:=RuntimeInstallOutcome.Ready),
+            (Run:=Exited, Code:=0, Found:=True, Simulated:=True, Expected:=RuntimeInstallOutcome.Ready),
+            (Run:=Exited, Code:=0, Found:=False, Simulated:=False, Expected:=RuntimeInstallOutcome.Failed),
+            (Run:=Exited, Code:=0, Found:=False, Simulated:=True, Expected:=RuntimeInstallOutcome.Failed),
+            (Run:=Exited, Code:=1, Found:=True, Simulated:=False, Expected:=RuntimeInstallOutcome.Ready),
+            (Run:=Exited, Code:=-2147219187, Found:=True, Simulated:=False, Expected:=RuntimeInstallOutcome.Ready),
+            (Run:=Exited, Code:=1, Found:=True, Simulated:=True, Expected:=RuntimeInstallOutcome.Failed),
+            (Run:=Exited, Code:=-2147219187, Found:=True, Simulated:=True, Expected:=RuntimeInstallOutcome.Failed),
+            (Run:=Exited, Code:=1, Found:=False, Simulated:=False, Expected:=RuntimeInstallOutcome.Failed),
+            (Run:=Exited, Code:=1, Found:=False, Simulated:=True, Expected:=RuntimeInstallOutcome.Failed),
+            (Run:=NotStarted, Code:=0, Found:=False, Simulated:=False, Expected:=RuntimeInstallOutcome.Failed),
+            (Run:=NotStarted, Code:=0, Found:=True, Simulated:=True, Expected:=RuntimeInstallOutcome.Failed),
+            (Run:=NotStarted, Code:=0, Found:=True, Simulated:=False, Expected:=RuntimeInstallOutcome.Ready),
+            (Run:=TimedOut, Code:=0, Found:=False, Simulated:=False, Expected:=RuntimeInstallOutcome.StillRunning),
+            (Run:=TimedOut, Code:=0, Found:=False, Simulated:=True, Expected:=RuntimeInstallOutcome.StillRunning),
+            (Run:=TimedOut, Code:=0, Found:=True, Simulated:=True, Expected:=RuntimeInstallOutcome.StillRunning),
+            (Run:=TimedOut, Code:=0, Found:=True, Simulated:=False, Expected:=RuntimeInstallOutcome.Ready)}
+            Dim actual As RuntimeInstallOutcome = DecideInstallOutcome(scenario.Run, scenario.Code, scenario.Found, scenario.Simulated)
             If actual <> scenario.Expected Then
-                Fail("Hasil pemasang WebView2 (kode " & scenario.Code.ToString() & ", terbaca " & scenario.Found.ToString() &
+                Fail("Hasil pemasang WebView2 (" & scenario.Run.ToString() & ", kode " & scenario.Code.ToString() & ", terbaca " & scenario.Found.ToString() &
                      ", ditiru " & scenario.Simulated.ToString() & "): " & actual.ToString() & ", seharusnya " & scenario.Expected.ToString())
             End If
         Next
+        ' Kode keluar pemasang SUNGGUHAN berapa pun tidak pernah berarti "masih berjalan" atau "tidak
+        ' menyala" (dulu -1 dan -2 kode buatan jendela): pemasang yang berakhir sendiri dan WebView2 belum
+        ' terbaca = gagal, tombol pasang menyala lagi. Juga: pada dua keadaan tanpa kode keluar, angka
+        ' di tempat kode keluar tidak dibaca sama sekali.
+        For Each code In {-1, -2, -3, 1, 2, Integer.MinValue, Integer.MaxValue, -2147219187}
+            For Each simulated In {False, True}
+                If DecideInstallOutcome(Exited, code, False, simulated) <> RuntimeInstallOutcome.Failed Then
+                    Fail("Pemasang berakhir dengan kode " & code.ToString() & " tanpa WebView2 terbaca harus gagal, bukan keadaan lain.")
+                End If
+                For Each found In {False, True}
+                    If DecideInstallOutcome(NotStarted, code, found, simulated) <> DecideInstallOutcome(NotStarted, 0, found, simulated) OrElse
+                       DecideInstallOutcome(TimedOut, code, found, simulated) <> DecideInstallOutcome(TimedOut, 0, found, simulated) Then
+                        Fail("Angka di tempat kode keluar dibaca walau pemasang tidak berakhir sendiri: " & code.ToString())
+                    End If
+                Next
+            Next
+        Next
+    End Sub
+
+    ' Catatan "halaman pertama" (dipakai smoke CI sebagai bukti halaman dimuat): "dimuat" hanya untuk
+    ' navigasi yang BERHASIL ke halaman yang boleh tampil di jendela; navigasi yang selesai tanpa
+    ' berhasil (halaman galat WebView2, dibatalkan) dicatat "gagal dimuat" dan bukan bukti apa pun.
+    Private Sub CheckFirstPageNote()
+        Const page As String = "https://staging.gamapos.id/login"
+        ' Berhasil ke halaman jendela: dimuat, sekali.
+        If DecideFirstPageNote(True, page, False, False) <> FirstPageNote.Loaded Then Fail("Halaman pertama yang berhasil tidak dicatat dimuat.")
+        If DecideFirstPageNote(True, page, False, True) <> FirstPageNote.Loaded Then Fail("Halaman yang berhasil sesudah satu kegagalan tidak dicatat dimuat.")
+        ' Selesai TANPA berhasil: tidak pernah "dimuat", apa pun alamat yang tampil sesudahnya.
+        For Each address In {page, "https://staging.gamapos.id/", "", "about:blank", "https://app.gamapos.id/", Nothing}
+            If DecideFirstPageNote(False, address, False, False) <> FirstPageNote.Failed Then Fail("Navigasi gagal tidak dicatat gagal: " & If(address, "(kosong)"))
+            If DecideFirstPageNote(False, address, False, True) <> FirstPageNote.None Then Fail("Navigasi gagal dicatat dua kali: " & If(address, "(kosong)"))
+        Next
+        ' Berhasil tetapi yang tampil bukan halaman jendela (dokumen kosong, alamat di luar daftar,
+        ' host produksi di jendela percobaan): bukan "dimuat" dan bukan "gagal".
+        For Each address In {"", "about:blank", "https://app.gamapos.id/", "https://example.com/", "http://staging.gamapos.id/", "edge://crashes", Nothing}
+            For Each failedNoted In {False, True}
+                If DecideFirstPageNote(True, address, False, failedNoted) <> FirstPageNote.None Then Fail("Alamat bukan halaman jendela dicatat: " & If(address, "(kosong)"))
+            Next
+        Next
+        ' Sesudah "dimuat" tercatat tidak ada catatan lagi.
+        For Each success In {False, True}
+            For Each failedNoted In {False, True}
+                If DecideFirstPageNote(success, page, True, failedNoted) <> FirstPageNote.None Then Fail("Halaman pertama dicatat lebih dari sekali.")
+            Next
+        Next
+        ' Teks keduanya tidak saling memuat (smoke mencari teks "dimuat"), dan tanpa alamat.
+        If FirstPageLoadedText <> "halaman pertama dimuat" OrElse FirstPageFailedText <> "halaman pertama gagal dimuat" OrElse
+           FirstPageFailedText.IndexOf(FirstPageLoadedText, StringComparison.Ordinal) >= 0 OrElse
+           FirstPageLoadedText.IndexOf(FirstPageFailedText, StringComparison.Ordinal) >= 0 Then Fail("Teks catatan halaman pertama berubah atau saling memuat.")
+    End Sub
+
+    ' Keadaan pembuatan komponen (ViewStartState): "siap" dan jatah coba-lagi baru berubah sesudah
+    ' halaman BERHASIL diminta; kegagalan di langkah mana pun mengurangi jatah; jatah habis = tanya.
+    Private Sub CheckViewStartState()
+        Dim state As New ViewStartState()
+        If state.Ready OrElse state.RetriesUsed <> 0 Then Fail("Keadaan awal pembuatan komponen salah.")
+
+        ' Permintaan halaman yang MELEMPAR (Navigate gagal sesudah komponen jadi): galatnya sampai ke
+        ' pemanggil, jendela TIDAK siap, dan jatah tidak pulih.
+        Dim calls As Integer = 0
+        Dim failing As Action = Sub()
+                                    calls += 1
+                                    Throw New InvalidOperationException("navigate failed")
+                                End Sub
+        Dim working As Action = Sub() calls += 1
+        Dim thrown As Boolean = False
+        Try
+            state.RequestPage(failing)
+        Catch ex As InvalidOperationException
+            thrown = True
+        End Try
+        If Not thrown OrElse calls <> 1 Then Fail("Galat permintaan halaman tidak diteruskan.")
+        If state.Ready Then Fail("Jendela dianggap siap walau permintaan halamannya gagal (percobaan ulang akan batal diam-diam).")
+
+        ' Tiga kegagalan berturut-turut di langkah permintaan halaman: jeda 1, 2, 4 detik, jatah
+        ' berkurang tiap kali (tidak pulih oleh permintaan yang gagal), lalu pengguna ditanya.
+        Dim expectedDelays As Integer() = {1000, 2000, 4000}
+        For index As Integer = 0 To expectedDelays.Length - 1
+            Dim delay As Integer = state.NoteFailure()
+            If delay <> expectedDelays(index) OrElse state.RetriesUsed <> index + 1 OrElse state.Ready Then
+                Fail("Percobaan ulang ke-" & (index + 1).ToString() & " salah: jeda " & delay.ToString() & ", terpakai " & state.RetriesUsed.ToString())
+            End If
+            Try
+                state.RequestPage(failing)
+            Catch ex As InvalidOperationException
+            End Try
+            If state.Ready OrElse state.RetriesUsed <> index + 1 Then Fail("Permintaan halaman yang gagal mengubah keadaan (jatah pulih atau jendela siap).")
+        Next
+        ' Jatah habis: tiap kegagalan berikutnya langsung ditanyakan, jatah tidak bertambah.
+        For round As Integer = 1 To 3
+            If state.NoteFailure() <> 0 OrElse state.RetriesUsed <> MaxStartRetries OrElse state.Ready Then Fail("Sesudah jatah habis kegagalan harus langsung ditanyakan.")
+        Next
+
+        ' Halaman berhasil diminta ("Coba lagi" berhasil): siap, dan jatah pulih penuh.
+        state.RequestPage(working)
+        If Not state.Ready OrElse state.RetriesUsed <> 0 Then Fail("Halaman berhasil diminta tetapi jendela tidak siap atau jatah tidak pulih.")
+        ' Kegagalan sesudah itu (komponen dibuat ulang lalu gagal): tidak siap lagi, dan jatahnya mulai
+        ' dari awal — bukan langsung bertanya.
+        If state.NoteFailure() <> 1000 OrElse state.Ready OrElse state.RetriesUsed <> 1 Then Fail("Jatah coba-lagi tidak pulih sesudah halaman berhasil diminta.")
+        state.RequestPage(working)
+        If Not state.Ready Then Fail("Jendela tidak siap sesudah halaman berhasil diminta.")
+        ' Komponen dibuang / dibuat ulang: tidak siap, jatah tidak berubah.
+        state.MarkNotReady()
+        If state.Ready OrElse state.RetriesUsed <> 0 Then Fail("Komponen yang dibuang masih dianggap siap.")
     End Sub
 
     Private Sub CheckRecovery()

@@ -33,7 +33,8 @@ Friend NotInheritable Class PosForm
 
     Private _view As WebView2 = Nothing
     Private _environment As CoreWebView2Environment = Nothing
-    Private _ready As Boolean = False
+    ' "Siap" dan jatah coba-lagi-sendiri: aturannya di WindowRules.vb (ViewStartState), teruji tanpa jendela.
+    Private ReadOnly _start As New ViewStartState()
     Private _starting As Boolean = False
     Private _closeAllowed As Boolean = False
     Private _closeCheckRunning As Boolean = False
@@ -46,11 +47,10 @@ Friend NotInheritable Class PosForm
     ' Alamat yang sedang dibuka komponen jendela ini. Hanya untuk judul selagi belum ada halaman.
     Private _pendingAddress As String = ""
 
-    ' Catatan "jendela aktif atau tidak" ditulis sekali per jendela (bukti DA-11 dan DA-13).
-    Private _focusNoted As Boolean = False
-
-    ' Percobaan ulang otomatis membuat komponen yang sudah dipakai sejak komponen terakhir berhasil.
-    Private _startRetries As Integer = 0
+    ' Catatan halaman pertama, masing-masing sekali per jendela (WindowRules.DecideFirstPageNote):
+    ' berhasil dimuat (dengan "jendela aktif atau tidak", bukti DA-11 dan DA-13), atau gagal dimuat.
+    Private _firstPageLoadedNoted As Boolean = False
+    Private _firstPageFailedNoted As Boolean = False
 
     ' Pesan "Coba lagi / Tutup" sedang tampil di jendela ini: kabar gagal berikutnya tidak menumpuk
     ' pesan kedua di atasnya (satu kematian proses browser bisa datang sebagai beberapa kabar).
@@ -94,7 +94,7 @@ Friend NotInheritable Class PosForm
     Private Async Sub StartView(address As String)
         If _starting Then Return
         _starting = True
-        _ready = False
+        _start.MarkNotReady()
         _pendingAddress = address
         UpdateTitle()
         Dim failed As Boolean = False
@@ -112,16 +112,18 @@ Friend NotInheritable Class PosForm
             If IsDisposed OrElse view IsNot _view Then Return
             _environment = environment
             Configure(view.CoreWebView2)
-            view.CoreWebView2.Navigate(address)
-            ' "Siap" dan jatah coba-lagi baru dipulihkan SESUDAH halaman diminta: bila Navigate yang
-            ' gagal, percobaan ulang di bawah tetap berjalan (dulu batal diam-diam karena _ready sudah
-            ' True, dan jendela kosong tanpa pesan) dan jatahnya tetap berkurang sampai pengguna ditanya.
-            _ready = True
-            _startRetries = 0
+            ' "Siap" dan jatah coba-lagi baru dipulihkan SESUDAH halaman berhasil diminta; urutan itu
+            ' dipegang ViewStartState.RequestPage, bukan urutan baris di sini. Bila Navigate yang gagal,
+            ' percobaan ulang di bawah tetap berjalan dan jatahnya tetap berkurang sampai pengguna ditanya.
+            _start.RequestPage(Sub()
+                                   ' Setelan uji `fail_navigations` (hanya dari berkas setelan uji):
+                                   ' kegagalan buatan di tempat Navigate, sesudah komponen sungguhan jadi.
+                                   If _context.TakeSimulatedNavigationFailure() Then Throw New InvalidOperationException("simulated navigation failure")
+                                   view.CoreWebView2.Navigate(address)
+                               End Sub)
             FocusView()
         Catch ex As Exception
             WindowLog.WriteError("komponen WebView2 tidak bisa disiapkan", ex)
-            _ready = False
             failed = True
         Finally
             _starting = False
@@ -129,14 +131,15 @@ Friend NotInheritable Class PosForm
         If Not failed OrElse IsDisposed Then Return
         ' Dicoba lagi sendiri dulu (WindowRules.MaxStartRetries kali, jeda membesar): WebView2 Runtime
         ' yang baru saja dipasang atau sedang diperbarui Windows bisa menolak sesaat. Sesudah jatah itu
-        ' habis, tiap kegagalan langsung ditanyakan ke pengguna.
-        Dim retryDelay As Integer = WindowRules.StartRetryDelayMs(_startRetries + 1)
+        ' habis, tiap kegagalan langsung ditanyakan ke pengguna (ViewStartState.NoteFailure).
+        Dim retryDelay As Integer = _start.NoteFailure()
         If retryDelay > 0 Then
-            _startRetries += 1
-            WindowLog.Write("komponen WebView2 dicoba lagi sendiri (" & _startRetries.ToString() & " dari " &
+            WindowLog.Write("komponen WebView2 dicoba lagi sendiri (" & _start.RetriesUsed.ToString() & " dari " &
                             WindowRules.MaxStartRetries.ToString() & ")")
             Await Task.Delay(retryDelay)
-            If IsDisposed OrElse _starting OrElse _ready Then Return
+            If IsDisposed OrElse _starting OrElse _start.Ready Then Return
+            ' Lingkungan dibuat dari awal di tiap percobaan ulang: lingkungan yang jadi tetapi komponennya
+            ' gagal tidak dipakai lagi (keadaan asal fitur ini: 0x80004004 sesudah pemasang selesai).
             _context.ResetEnvironment()
             _environment = Nothing
             StartView(address)
@@ -148,7 +151,7 @@ Friend NotInheritable Class PosForm
     Private Sub DisposeView()
         Dim old As WebView2 = _view
         _view = Nothing
-        _ready = False
+        _start.MarkNotReady()
         If old Is Nothing Then Return
         Try
             Controls.Remove(old)
@@ -285,32 +288,48 @@ Friend NotInheritable Class PosForm
     End Sub
 
     Private Sub OnNavigationCompleted(sender As Object, e As CoreWebView2NavigationCompletedEventArgs)
-        If e.IsSuccess Then
-            Dim address As String = CurrentAddress()
-            If WindowRules.IsAllowedTopLevel(address) Then _lastAddress = address
-        End If
+        Dim success As Boolean = e.IsSuccess
+        Dim address As String = CurrentAddress()
+        If success AndAlso WindowRules.IsAllowedTopLevel(address) Then _lastAddress = address
         UpdateTitle()
         FocusView()
-        NoteFocusOnce()
+        Dim status As String = ""
+        If Not success Then
+            Try
+                ' Nama jenis kegagalan menurut WebView2 (mis. ConnectionAborted); bukan alamat, bukan teks galat.
+                status = e.WebErrorStatus.ToString()
+            Catch
+            End Try
+        End If
+        NoteFirstPage(success, address, status)
     End Sub
 
-    ' Sekali per jendela, saat halaman pertamanya selesai: apakah jendela ini jendela aktif Windows.
-    ' Hanya bila aktif fokus dipindah ke halaman dan tombol F kasir langsung jalan; "tidak" berarti
-    ' Windows tidak menaruh jendela di depan (tombol taskbar berkedip). Tanpa alamat halaman.
-    Private Sub NoteFocusOnce()
-        If _focusNoted Then Return
-        _focusNoted = True
-        Dim active As Boolean = False
-        Try
-            active = (Form.ActiveForm Is Me)
-        Catch
-        End Try
-        WindowLog.Write("halaman pertama selesai (" & If(_isMain, "jendela utama", "jendela kedua") & "); jendela aktif: " & If(active, "ya", "tidak"))
+    ' Catatan halaman pertama jendela ini, TANPA alamat halaman (WindowRules.DecideFirstPageNote).
+    ' "Dimuat" hanya ditulis bila navigasinya berhasil: halaman galat WebView2 (tanpa jaringan, server
+    ' mati) dan navigasi yang dibatalkan ditulis "gagal dimuat", supaya catatan ini bisa dipakai sebagai
+    ' bukti halaman benar-benar tampil. Pada "dimuat" ikut dicatat apakah jendela ini jendela aktif
+    ' Windows: hanya bila aktif fokus dipindah ke halaman dan tombol F kasir langsung jalan; "tidak"
+    ' berarti Windows tidak menaruh jendela di depan (tombol taskbar berkedip).
+    Private Sub NoteFirstPage(success As Boolean, address As String, status As String)
+        Dim which As String = If(_isMain, "jendela utama", "jendela kedua")
+        Select Case WindowRules.DecideFirstPageNote(success, address, _firstPageLoadedNoted, _firstPageFailedNoted)
+            Case FirstPageNote.Loaded
+                _firstPageLoadedNoted = True
+                Dim active As Boolean = False
+                Try
+                    active = (Form.ActiveForm Is Me)
+                Catch
+                End Try
+                WindowLog.Write(WindowRules.FirstPageLoadedText & " (" & which & "); jendela aktif: " & If(active, "ya", "tidak"))
+            Case FirstPageNote.Failed
+                _firstPageFailedNoted = True
+                WindowLog.Write(WindowRules.FirstPageFailedText & " (" & which & ")" & If(status = "", "", ": " & status))
+        End Select
     End Sub
 
     Private Function CurrentAddress() As String
         Try
-            If _ready AndAlso _view IsNot Nothing AndAlso _view.CoreWebView2 IsNot Nothing Then Return If(_view.CoreWebView2.Source, "")
+            If _start.Ready AndAlso _view IsNot Nothing AndAlso _view.CoreWebView2 IsNot Nothing Then Return If(_view.CoreWebView2.Source, "")
         Catch
         End Try
         Return ""
@@ -319,7 +338,7 @@ Friend NotInheritable Class PosForm
     ' Fokus dikembalikan ke halaman, supaya tombol F kasir jalan tanpa mengeklik halaman dulu.
     Private Sub FocusView()
         Try
-            If IsDisposed OrElse Not _ready OrElse _view Is Nothing OrElse _view.IsDisposed Then Return
+            If IsDisposed OrElse Not _start.Ready OrElse _view Is Nothing OrElse _view.IsDisposed Then Return
             If Form.ActiveForm IsNot Me Then Return
             _view.Focus()
         Catch
@@ -373,7 +392,7 @@ Friend NotInheritable Class PosForm
 
     Private Sub ReloadPage()
         Try
-            If _ready AndAlso _view IsNot Nothing AndAlso Not _view.IsDisposed Then
+            If _start.Ready AndAlso _view IsNot Nothing AndAlso Not _view.IsDisposed Then
                 _view.CoreWebView2.Reload()
                 Return
             End If

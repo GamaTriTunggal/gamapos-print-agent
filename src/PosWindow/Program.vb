@@ -85,7 +85,8 @@ Module Program
                                If(settings.LocalNetworkChecks, ", pemeriksaan jaringan lokal", "") &
                                If(settings.DevTools, ", alat pengembang", "") &
                                If(settings.SimulateMissingRuntime, ", tiru tanpa WebView2", "") &
-                               If(settings.FailViewStarts > 0, ", tiru gagal membuat komponen " & settings.FailViewStarts.ToString() & " kali", "") & ")", ""))
+                               If(settings.FailViewStarts > 0, ", tiru gagal membuat komponen " & settings.FailViewStarts.ToString() & " kali", "") &
+                               If(settings.FailNavigations > 0, ", tiru gagal meminta halaman " & settings.FailNavigations.ToString() & " kali", "") & ")", ""))
             ' Satu baris di TIAP nyala. "terpasang" hanya ditulis bila Windows melaporkan balik pengenal
             ' yang sama (dibaca sesudah dipasang), supaya smoke CI bisa menuntut baris itu: tanpa
             ' pemanggilan di awal Main, baris ini tidak ada.

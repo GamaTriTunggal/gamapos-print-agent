@@ -186,8 +186,10 @@ jobs:
   # (ci/window-smoke.ps1). Yang dibuktikan: jendela terbuka dengan WebView2, folder datanya di
   # %LOCALAPPDATA%\GamaPrintAgent\window\, satu proses jendela, pulih sesudah proses WebView2 dimatikan,
   # pesan "tanpa WebView2", penolakan alamat uji di luar gamapos.id, penolakan alamat uji ke host
-  # produksi (pagar papan), coba-lagi-sendiri saat komponen WebView2 gagal dibuat (kegagalan buatan lewat
-  # setelan uji), dan pengenal taskbar di tiap nyala. Tombol "Pasang WebView2" ditekan lewat kode produk: pemasang resmi Microsoft
+  # produksi (pagar papan), coba-lagi-sendiri saat komponen WebView2 gagal dibuat atau halamannya gagal
+  # diminta (kegagalan buatan lewat setelan uji), dan pengenal taskbar di tiap nyala. "Halaman dimuat"
+  # dituntut dari catatan jendela dan hanya dihitung untuk navigasi yang BERHASIL: job ini merah bila
+  # staging tidak bisa dibuka dari runner. Tombol "Pasang WebView2" ditekan lewat kode produk: pemasang resmi Microsoft
   # terunduh, tanda tangannya lolos, dan ia dijalankan dengan "/silent /install" (runner sudah punya
   # WebView2: bukan bukti pemasangan dari keadaan kosong). Halaman yang dibuka hanya halaman masuk
   # staging; tidak ada yang diketik. Tombol kasir, login, cetak, ikon, dan pembaruan dibuktikan di

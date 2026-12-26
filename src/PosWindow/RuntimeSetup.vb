@@ -97,7 +97,8 @@ Friend Module RuntimeSetup
     End Function
 
     ' Unduh pemasang resmi, periksa tanda tangannya, jalankan tanpa hak admin, tunggu selesai.
-    ' Hasilnya diputuskan WindowRules.DecideInstallOutcome dari kode keluar pemasang dan dari WebView2
+    ' Hasilnya diputuskan WindowRules.DecideInstallOutcome dari cara pemasang berakhir (berakhir sendiri
+    ' dengan kode keluar, tidak menyala, atau belum selesai dalam batas tunggu) dan dari WebView2
     ' Runtime yang terbaca sesudahnya. Kode pemasang dicatat ("pemasang WebView2 selesai, kode N"): di
     ' mesin uji yang Runtime-nya sudah ada (keadaan tanpa WebView2 hanya ditiru, `simulated`), kode
     ' itulah buktinya, bukan terbukanya jendela; di komputer yang sungguh tanpa WebView2, Runtime yang
@@ -113,13 +114,16 @@ Friend Module RuntimeSetup
                 Return RuntimeInstallOutcome.Failed
             End If
             WindowLog.Write("pemasang WebView2 dijalankan")
-            Dim exitCode As Integer = Await Task.Run(Function() RunInstaller(target))
-            WindowLog.Write("pemasang WebView2 selesai, kode " & exitCode.ToString())
+            Dim result As InstallerResult = Await Task.Run(Function() RunInstaller(target))
+            ' Kode keluar hanya ditulis bila pemasang memang berakhir; dua keadaan lain punya barisnya sendiri.
+            Select Case result.Run
+                Case InstallerRun.Exited : WindowLog.Write("pemasang WebView2 selesai, kode " & result.ExitCode.ToString())
+                Case InstallerRun.NotStarted : WindowLog.Write("pemasang WebView2 tidak menyala")
+                Case Else : WindowLog.Write("pemasang WebView2 masih berjalan sesudah batas tunggu")
+            End Select
             Dim version As String = InstalledRuntimeVersion()
             WindowLog.Write("WebView2 Runtime sesudah pemasang: " & If(version = "", "tidak terbaca", version))
-            Dim outcome As RuntimeInstallOutcome = WindowRules.DecideInstallOutcome(exitCode, version <> "", simulated)
-            If outcome = RuntimeInstallOutcome.StillRunning Then WindowLog.Write("pemasang WebView2 masih berjalan sesudah batas tunggu")
-            Return outcome
+            Return WindowRules.DecideInstallOutcome(result.Run, result.ExitCode, version <> "", simulated)
         Catch ex As Exception
             WindowLog.WriteError("pemasangan WebView2 gagal", ex)
             Return RuntimeInstallOutcome.Failed
@@ -161,19 +165,26 @@ Friend Module RuntimeSetup
         End Using
     End Sub
 
-    Private Function RunInstaller(target As String) As Integer
+    ' Bagaimana pemasang berakhir + kode keluarnya (hanya berarti bila Run = Exited).
+    Private Structure InstallerResult
+        Public Run As InstallerRun
+        Public ExitCode As Integer
+    End Structure
+
+    Private Function RunInstaller(target As String) As InstallerResult
         ' Tanpa "runas": proses ini tidak ber-hak admin, jadi pemasangannya per pengguna.
         ' "/silent /install" = satu-satunya baris perintah di dokumen Microsoft; pemasang tidak
         ' menampilkan jendelanya sendiri, pesan "Memasang WebView2…" milik jendela ini yang terlihat.
-        ' Dua kode buatan jendela: pemasang tidak menyala, dan pemasang belum selesai dalam batas
-        ' waktu (masih berjalan). Artinya diputuskan WindowRules.DecideInstallOutcome.
+        ' Pemasang yang tidak menyala dan pemasang yang belum selesai dalam batas waktu (masih berjalan)
+        ' dilaporkan sebagai keadaan tersendiri, BUKAN sebagai kode keluar: kode keluar pemasang
+        ' sungguhan berapa pun tidak bisa tertukar dengan keduanya (WindowRules.DecideInstallOutcome).
         Dim info As New ProcessStartInfo(target, "/silent /install") With {
             .UseShellExecute = False,
             .WorkingDirectory = Path.GetDirectoryName(target)}
         Using installer As Process = Process.Start(info)
-            If installer Is Nothing Then Return WindowRules.InstallerNotStartedCode
-            If Not installer.WaitForExit(InstallTimeoutMs) Then Return WindowRules.InstallerTimedOutCode
-            Return installer.ExitCode
+            If installer Is Nothing Then Return New InstallerResult With {.Run = InstallerRun.NotStarted}
+            If Not installer.WaitForExit(InstallTimeoutMs) Then Return New InstallerResult With {.Run = InstallerRun.TimedOut}
+            Return New InstallerResult With {.Run = InstallerRun.Exited, .ExitCode = installer.ExitCode}
         End Using
     End Function
 

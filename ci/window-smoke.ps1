@@ -13,16 +13,24 @@
 #      sampai ke proses WebView2;
 #   7. alamat uji ke host PRODUKSI ditolak jendela percobaan: jendela tetap menampilkan staging (pagar
 #      papan: dari mesin uji tidak pernah masuk produksi). Judul memuat host halaman yang sedang tampil,
-#      dan dibaca sesudah halaman pertama benar-benar selesai dimuat (dituntut dari catatan jendela);
+#      dan dibaca sesudah halaman pertama BERHASIL dimuat (dituntut dari catatan jendela);
 #   8. pembuatan komponen WebView2 digagalkan dengan sengaja (setelan uji fail_view_starts): 2 kali =
 #      jendela mencoba lagi sendiri dan terbuka tanpa tindakan pengguna; 4 kali = sesudah tiga
-#      percobaan ulang pengguna ditanya "Coba lagi / Tutup", dan "Coba lagi" membuka halamannya;
+#      percobaan ulang pengguna ditanya "Coba lagi / Tutup", dan "Coba lagi" membuka halamannya.
+#      Lalu permintaan halaman digagalkan sekali SESUDAH komponen sungguhan jadi (fail_navigations):
+#      jendela mencoba lagi sendiri dengan lingkungan WebView2 yang dibuat ulang, dan halamannya dimuat;
 #   9. tombol "Pasang WebView2" dijalankan lewat kode produk: pemasang resmi terunduh, tanda tangan
 #      Microsoft lolos, pemasang dijalankan dengan "/silent /install", kode keluarnya dicatat. Runner
 #      sudah punya WebView2, jadi ini BUKAN bukti pemasangan dari keadaan kosong.
 # Di akhir: pengenal taskbar terpasang di TIAP nyala (satu baris catatan per nyala, dituntut jumlahnya).
 # Yang TIDAK dibuktikan di sini: tombol kasir, login, cetak, bayar, ikon, dan pembaruan (mesin uji).
 # Halaman yang dibuka hanya halaman masuk staging; tidak ada yang diketik atau diklik di halaman.
+#
+# "Halaman dimuat" di langkah 7, 8, dan 9 berarti catatan jendela memuat "halaman pertama dimuat": baris
+# itu hanya ditulis untuk navigasi yang BERHASIL ke halaman yang boleh tampil di jendela. Navigasi yang
+# selesai tanpa berhasil (staging tidak terjangkau dari runner, halaman galat WebView2, dibatalkan)
+# ditulis "halaman pertama gagal dimuat" dan membuat langkah-langkah itu GAGAL. Jadi smoke ini merah
+# bila staging tidak bisa dibuka dari runner: disengaja, karena tanpa itu "halaman dimuat" bukan bukti.
 #
 # Berkas ini sengaja ASCII saja (dijalankan Windows PowerShell 5.1).
 #
@@ -215,6 +223,19 @@ function Get-WindowLog {
 # Berapa kali sebuah pola muncul di catatan jendela.
 function Get-LogCount([string]$Pattern) { return [regex]::Matches((Get-WindowLog), $Pattern).Count }
 
+# Teks catatan jendela untuk halaman pertama (WindowRules.FirstPageLoadedText / FirstPageFailedText).
+# Yang pertama hanya ditulis untuk navigasi yang berhasil; hanya itu bukti "halaman dimuat".
+$pageLoaded = "halaman pertama dimuat"
+$pageFailed = "halaman pertama gagal dimuat"
+
+# Untuk pesan gagal: baris "gagal dimuat" terakhir di catatan jendela (jenis kegagalan menurut WebView2,
+# tanpa alamat), atau "" bila tidak ada.
+function Get-PageFailureNote {
+    $found = [regex]::Matches((Get-WindowLog), ($pageFailed + "[^\r\n]*"))
+    if ($found.Count -eq 0) { return "" }
+    return " [catatan jendela: $($found[$found.Count - 1].Value)]"
+}
+
 function Close-Gracefully($Process, [string]$What) {
     try { $Process.Refresh() } catch { }
     try { [void]$Process.CloseMainWindow() } catch { }
@@ -272,12 +293,13 @@ try {
     if (Test-Path (Join-Path $userData "EBWebView")) { Ok "folder data: $userData\EBWebView" } else { Fail "folder data $userData\EBWebView tidak terbentuk" }
     $beside = @(Get-ChildItem (Split-Path $exePath) -Directory -Filter "*.WebView2" -ErrorAction SilentlyContinue)
     if ($beside.Count -ne 0) { Fail "ada folder data WebView2 di samping exe: $($beside.Name -join ', ')" } else { Ok "tidak ada folder data di samping exe" }
-    # Nyala pertama WebView2 dengan folder data baru lambat di runner: tunggu halaman pertama selesai
-    # (paling lama semenit) supaya potret layar memuat halamannya. Bukan syarat lulus.
-    [void](Wait-Until { (Get-WindowLog) -match "halaman pertama selesai" } 60)
+    # Nyala pertama WebView2 dengan folder data baru lambat di runner: tunggu halaman pertama selesai,
+    # berhasil atau gagal (paling lama semenit), supaya potret layar memuat halamannya. Bukan syarat
+    # lulus di langkah ini; halaman yang BERHASIL dimuat dituntut di langkah 7, 8, dan 9.
+    [void](Wait-Until { (Get-WindowLog) -match "$pageLoaded|$pageFailed" } 60)
     Start-Sleep -Seconds 2
     Save-Screen "2-jendela-terbuka.png"
-    Write-Host "judul sesudah halaman dimuat: '$(Get-Title $window)'"
+    Write-Host "judul sesudah halaman pertama selesai: '$(Get-Title $window)'$(Get-PageFailureNote)"
     # Pustaka pemuat WebView2: ketiga arsitektur ada di runtimes\, tidak ada salinan lepas di samping exe,
     # dan yang BENAR-BENAR dimuat proses jendela adalah milik folder exe (bukan pustaka bernama sama dari PATH).
     $exeDir = Split-Path $exePath
@@ -338,20 +360,21 @@ try {
     # ---- 7) Alamat uji ke host PRODUKSI ditolak jendela percobaan (pagar papan) -------------------
     # Judul memuat host halaman yang SEDANG tampil, jadi judul sesudah halaman dimuat adalah buktinya.
     Set-TestSettings @("start_url=https://app.gamapos.id/")
-    $pagesBeforeFenced = Get-LogCount "halaman pertama selesai"
+    $pagesBeforeFenced = Get-LogCount $pageLoaded
     $fenced = Start-Window
     if (Wait-Until { (Get-Title $fenced) -like "*$trialTitle (alamat uji ditolak)*" } 60) { Ok "alamat uji ke host produksi ditolak: '$(Get-Title $fenced)'" }
     else { Fail "alamat uji ke host produksi tidak ditolak (judul: '$(Get-Title $fenced)')" }
     # Judul sudah ada sejak jendela dibuat; "sesudah halaman dimuat" baru benar bila catatan jendela
-    # bertambah satu "halaman pertama selesai" untuk nyala ini. Tanpa itu langkah ini gagal.
-    if (Wait-Until { (Get-LogCount "halaman pertama selesai") -gt $pagesBeforeFenced } 90) {
+    # bertambah satu "halaman pertama dimuat" untuk nyala ini (hanya ditulis untuk navigasi yang
+    # BERHASIL). Tanpa itu langkah ini gagal; halaman yang gagal dimuat tidak dihitung.
+    if (Wait-Until { (Get-LogCount $pageLoaded) -gt $pagesBeforeFenced } 90) {
         Start-Sleep -Seconds 2
         $fencedTitle = Get-Title $fenced
         Write-Host "judul sesudah halaman dimuat: '$fencedTitle'"
-        if (($fencedTitle -like "*$trialTitle (alamat uji ditolak)*") -and ($fencedTitle -notlike "*app.gamapos.id*")) { Ok "sesudah halaman pertama selesai dimuat, halaman yang tampil host staging, bukan host produksi" }
+        if (($fencedTitle -like "*$trialTitle (alamat uji ditolak)*") -and ($fencedTitle -notlike "*app.gamapos.id*")) { Ok "sesudah halaman pertama berhasil dimuat, halaman yang tampil host staging, bukan host produksi" }
         else { Fail "judul sesudah halaman dimuat tidak membuktikan penolakan host produksi: '$fencedTitle'" }
     } else {
-        Fail "alamat produksi ditolak tetapi halaman pertama tidak selesai dimuat dalam 90 detik: judul sesudah halaman dimuat tidak bisa diperiksa (judul: '$(Get-Title $fenced)')"
+        Fail "alamat produksi ditolak tetapi halaman pertama tidak berhasil dimuat dalam 90 detik: judul sesudah halaman dimuat tidak bisa diperiksa (judul: '$(Get-Title $fenced)')$(Get-PageFailureNote)"
     }
     Save-Screen "7-alamat-produksi-ditolak.png"
     if (-not $fenced.HasExited) { Close-Gracefully $fenced "jendela (alamat produksi ditolak)" }
@@ -366,7 +389,7 @@ try {
     $mark = (Get-WindowLog).Length
     $retried = Start-Window
     $sinceMark = { $all = Get-WindowLog; if ($all.Length -gt $mark) { $all.Substring($mark) } else { "" } }
-    if (Wait-Until { (& $sinceMark) -match "halaman pertama selesai" } 120) {
+    if (Wait-Until { (& $sinceMark) -match $pageLoaded } 120) {
         $part = & $sinceMark
         $failures = [regex]::Matches($part, "komponen WebView2 tidak bisa disiapkan").Count
         $selfRetries = [regex]::Matches($part, "komponen WebView2 dicoba lagi sendiri \([0-9]+ dari 3\)").Count
@@ -379,7 +402,7 @@ try {
         if ($asked -contains "Coba lagi") { Fail "pesan 'Coba lagi' tampil walau jatah coba-lagi-sendiri belum habis" }
         if ((Get-Title $retried) -notlike "*$trialTitle*") { Fail "judul sesudah coba-lagi-sendiri bukan staging: '$(Get-Title $retried)'" }
     } else {
-        Fail "komponen gagal dibuat 2 kali: jendela tidak memuat halaman dalam 120 detik (judul: '$(Get-Title $retried)', hidup: $(-not $retried.HasExited))"
+        Fail "komponen gagal dibuat 2 kali: jendela tidak berhasil memuat halaman dalam 120 detik (judul: '$(Get-Title $retried)', hidup: $(-not $retried.HasExited))$(Get-PageFailureNote)"
     }
     Save-Screen "8a-coba-lagi-sendiri.png"
     if (-not $retried.HasExited) { Close-Gracefully $retried "jendela sesudah coba-lagi-sendiri" }
@@ -397,7 +420,7 @@ try {
         $selfRetries = [regex]::Matches($part, "komponen WebView2 dicoba lagi sendiri \([0-9]+ dari 3\)").Count
         $buttons = @(Get-ProcessButtonNames $exhausted)
         Write-Host "tombol pesan sesudah jatah habis: $($buttons -join ' | ')"
-        if ($failures -eq 4 -and $selfRetries -eq 3 -and $part -match "dicoba lagi sendiri \(3 dari 3\)" -and ($buttons -contains "Tutup") -and $part -notmatch "halaman pertama selesai") {
+        if ($failures -eq 4 -and $selfRetries -eq 3 -and $part -match "dicoba lagi sendiri \(3 dari 3\)" -and ($buttons -contains "Tutup") -and $part -notmatch "$pageLoaded|$pageFailed") {
             Ok "komponen gagal dibuat 4 kali: 3 percobaan ulang sendiri, lalu pengguna ditanya (Coba lagi / Tutup)"
         } else {
             Fail "jatah coba-lagi-sendiri tidak habis seperti seharusnya (gagal: $failures, coba lagi sendiri: $selfRetries; seharusnya 4 dan 3; tombol: $($buttons -join ' | '))"
@@ -411,11 +434,11 @@ try {
             if (Wait-Until { (Get-ProcessButtonNames $exhausted) -notcontains "Coba lagi" } 6) { break }
         }
         if ($clicked) {
-            if (Wait-Until { (& $sinceMark) -match "halaman pertama selesai" } 120) {
+            if (Wait-Until { (& $sinceMark) -match $pageLoaded } 120) {
                 $exhaustedClosable = $true
-                Ok "tombol Coba lagi ditekan: halaman dimuat: '$(Get-Title $exhausted)'"
+                Ok "tombol Coba lagi ditekan: halaman berhasil dimuat: '$(Get-Title $exhausted)'"
             } else {
-                Fail "tombol Coba lagi ditekan tetapi halaman tidak dimuat dalam 120 detik (judul: '$(Get-Title $exhausted)')"
+                Fail "tombol Coba lagi ditekan tetapi halaman tidak berhasil dimuat dalam 120 detik (judul: '$(Get-Title $exhausted)')$(Get-PageFailureNote)"
             }
         } else {
             Fail "tombol Coba lagi tidak bisa ditekan"
@@ -427,6 +450,37 @@ try {
     if ($exhaustedClosable -and -not $exhausted.HasExited) { Close-Gracefully $exhausted "jendela sesudah tombol Coba lagi" }
     Stop-Everything
 
+    # 8c) permintaan halaman (Navigate) digagalkan sekali SESUDAH lingkungan dan komponen WebView2
+    #     sungguhan jadi (setelan uji fail_navigations). Yang dibuktikan: kegagalan di langkah itu ikut
+    #     dicoba lagi sendiri (tidak batal diam-diam), percobaan ulangnya membuat lingkungan WebView2
+    #     BARU (bukan memakai lagi yang lama), dan halamannya dimuat tanpa tindakan pengguna.
+    #     Hitungannya sengaja "paling sedikit": membuat ulang komponen tepat sesudah komponen lama
+    #     dibuang bisa gagal sesaat dengan sendirinya, dan itu ditanggung jatah coba-lagi yang sama.
+    Set-TestSettings @("fail_navigations=1")
+    $mark = (Get-WindowLog).Length
+    $navigated = Start-Window
+    $navigatedClosable = $false
+    if (Wait-Until { (& $sinceMark) -match $pageLoaded } 120) {
+        $navigatedClosable = $true
+        $part = & $sinceMark
+        $failures = [regex]::Matches($part, "komponen WebView2 tidak bisa disiapkan").Count
+        $selfRetries = [regex]::Matches($part, "komponen WebView2 dicoba lagi sendiri \([0-9]+ dari 3\)").Count
+        $environments = [regex]::Matches($part, "lingkungan WebView2 dibuat").Count
+        Write-Host "permintaan halaman digagalkan sekali: gagal $failures kali, coba lagi sendiri $selfRetries kali, lingkungan WebView2 dibuat $environments kali"
+        if ($failures -ge 1 -and $selfRetries -eq $failures) { Ok "permintaan halaman yang gagal sesudah komponen jadi dicoba lagi sendiri, lalu halaman berhasil dimuat: '$(Get-Title $navigated)'" }
+        else { Fail "kegagalan permintaan halaman tidak dicoba lagi sendiri seperti seharusnya (gagal: $failures, coba lagi sendiri: $selfRetries)" }
+        if ($environments -ge 2) { Ok "percobaan ulang membuat lingkungan WebView2 baru ($environments lingkungan untuk $failures kegagalan)" }
+        else { Fail "percobaan ulang memakai lagi lingkungan WebView2 yang lama (lingkungan dibuat $environments kali, seharusnya paling sedikit 2)" }
+        if (@(Get-ProcessButtonNames $navigated) -contains "Coba lagi") { Fail "pesan 'Coba lagi' tampil walau jatah coba-lagi-sendiri belum habis (langkah 8c)" }
+        if ((Get-Title $navigated) -notlike "*$trialTitle*") { Fail "judul sesudah permintaan halaman dicoba lagi bukan staging: '$(Get-Title $navigated)'" }
+    } else {
+        Fail "permintaan halaman digagalkan sekali: jendela tidak berhasil memuat halaman dalam 120 detik (judul: '$(Get-Title $navigated)', hidup: $(-not $navigated.HasExited), tombol: $(@(Get-ProcessButtonNames $navigated) -join ' | '))$(Get-PageFailureNote)"
+    }
+    Save-Screen "8c-permintaan-halaman-dicoba-lagi.png"
+    # Bila halaman tidak dimuat, pesan "belum bisa dibuka" mungkin tampil dan tombol tutup tidak berlaku.
+    if ($navigatedClosable -and -not $navigated.HasExited) { Close-Gracefully $navigated "jendela sesudah permintaan halaman dicoba lagi" }
+    Stop-Everything
+
     # ---- 9) Tombol "Pasang WebView2" lewat kode produk (DA-25) ------------------------------------
     # Runner sudah punya WebView2: yang dibuktikan adalah JALURNYA (unduh pemasang resmi, tanda tangan
     # Microsoft, pemasang dijalankan dengan "/silent /install", kode keluar dicatat), bukan pemasangan
@@ -436,7 +490,7 @@ try {
     $mark = (Get-WindowLog).Length
     $install = Start-Window
     $skipGracefulClose = $false
-    $pagesBefore = Get-LogCount "halaman pertama selesai"
+    $pagesBefore = Get-LogCount $pageLoaded
     if (Wait-Until { (Get-ButtonNames $install) -contains "Pasang WebView2" } 45) {
         $install.Refresh()
         if ([GamaSmokeWindows]::ClickChild($install.MainWindowHandle, "BUTTON", "Pasang WebView2")) { Ok "tombol Pasang WebView2 ditekan" }
@@ -444,18 +498,23 @@ try {
         [void](Wait-Until { (Get-WindowLog) -match "pemasang WebView2 dijalankan|pemasang WebView2 ditolak|pemasangan WebView2 gagal" } 180)
         if ((Get-WindowLog) -match "pemasang WebView2 dijalankan") {
             Ok "pemasang resmi terunduh, tanda tangan Microsoft lolos, pemasang dijalankan"
-            if (Wait-Until { (Get-WindowLog) -match "pemasang WebView2 selesai, kode -?[0-9]+" } 420) {
-                $code = [regex]::Match((Get-WindowLog), "pemasang WebView2 selesai, kode (-?[0-9]+)").Groups[1].Value
+            # Tiga akhir yang dicatat jendela: berakhir sendiri (dengan kode keluar), tidak menyala, atau
+            # belum selesai dalam batas tunggu jendela (15 menit, di luar batas langkah ini).
+            [void](Wait-Until { (& $sinceMark) -match "pemasang WebView2 selesai, kode -?[0-9]+|pemasang WebView2 tidak menyala" } 420)
+            if ((& $sinceMark) -match "pemasang WebView2 tidak menyala") {
+                Fail "pemasang WebView2 lolos pemeriksaan tetapi tidak menyala"
+            } elseif ((& $sinceMark) -match "pemasang WebView2 selesai, kode -?[0-9]+") {
+                $code = [regex]::Match((& $sinceMark), "pemasang WebView2 selesai, kode (-?[0-9]+)").Groups[1].Value
                 Write-Host "kode keluar pemasang WebView2 (/silent /install) di runner yang sudah punya WebView2: $code"
                 if ($code -eq "0") {
-                    # Judul sudah ada sejak jendela dibuat; buktinya adalah halaman pertama yang selesai
+                    # Judul sudah ada sejak jendela dibuat; buktinya adalah halaman pertama yang BERHASIL
                     # dimuat TANPA tindakan pengguna (percobaan ulang membuat komponen dilakukan jendela sendiri).
-                    if (Wait-Until { [regex]::Matches((Get-WindowLog), "halaman pertama selesai").Count -gt $pagesBefore } 120) {
-                        Ok "pemasang selesai dengan kode 0, lalu jendela terbuka dan memuat halaman: '$(Get-Title $install)'"
+                    if (Wait-Until { (Get-LogCount $pageLoaded) -gt $pagesBefore } 120) {
+                        Ok "pemasang selesai dengan kode 0, lalu jendela terbuka dan berhasil memuat halaman: '$(Get-Title $install)'"
                     } else {
                         # Pesan "belum bisa dibuka" menutupi jendela; tombol tutup jendela tidak berlaku.
                         $skipGracefulClose = $true
-                        Fail "pemasang selesai dengan kode 0 tetapi jendela tidak memuat halaman (judul: '$(Get-Title $install)')"
+                        Fail "pemasang selesai dengan kode 0 tetapi jendela tidak berhasil memuat halaman (judul: '$(Get-Title $install)')$(Get-PageFailureNote)"
                     }
                     $retries = [regex]::Matches((& $sinceMark), "komponen WebView2 dicoba lagi sendiri").Count
                     Write-Host "percobaan ulang membuat komponen WebView2 sesudah pemasang selesai: $retries kali (0 = komponen pertama langsung jadi)."
@@ -490,7 +549,7 @@ try {
     $startLines = Get-LogCount "=== GamaPOS [0-9.]+ menyala"
     $taskbarOk = Get-LogCount "pengenal taskbar terpasang: velopack\.GamaPrintAgent"
     Write-Host "nyala proses jendela pertama: $($script:starts) dinyalakan uji, $startLines tercatat; pengenal taskbar terpasang: $taskbarOk"
-    if ($script:starts -ne 7) { Fail "uji menyalakan jendela $($script:starts) kali (seharusnya 7: langkah 1, 2, 6, 7, 8a, 8b, 9): ada langkah yang tidak berjalan" }
+    if ($script:starts -ne 8) { Fail "uji menyalakan jendela $($script:starts) kali (seharusnya 8: langkah 1, 2, 6, 7, 8a, 8b, 8c, 9): ada langkah yang tidak berjalan" }
     if ($startLines -ne $script:starts) { Fail "catatan jendela mencatat $startLines nyala, uji menyalakan $($script:starts) kali" }
     if ((Get-WindowLog) -match "pengenal taskbar tidak terpasang") { Fail "pengenal taskbar jendela tidak terpasang (ada kabar gagalnya)" }
     if ($taskbarOk -eq $script:starts -and $taskbarOk -gt 0) { Ok "pengenal taskbar jendela terpasang di tiap nyala ($taskbarOk dari $($script:starts))" }
