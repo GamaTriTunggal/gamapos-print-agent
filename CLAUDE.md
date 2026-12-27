@@ -51,6 +51,9 @@ Menambah printer yang didukung TIDAK boleh lagi menuntut rilis agent (setelah PR
   DIGANTI tiap update; jangan simpan apa pun di sana.
 - `device-id` (PR-12) di `%APPDATA%\GamaPrintAgent\` — di LUAR folder instalasi, bertahan
   lintas uninstall. Katalog resep terakhir-berhasil di `%LOCALAPPDATA%\GamaPrintAgent\catalog\`.
+- `printers.backup.json` (1.6.0, P-1202) di `%APPDATA%\GamaPrintAgent\` = salinan `printers.json`:
+  `Setup.exe` yang dijalankan di atas agen terpasang mengosongkan `%LOCALAPPDATA%\GamaPrintAgent\`, dan
+  agen memulihkan pemetaan printer dari salinan ini saat pertama menyala (`ConfigBackup.vb`).
 - **Kunci publik katalog** (`RecipeCatalog.PublicKeyHex`) WAJIB sama dengan
   `gamapos-go-2/internal/features/printagentcatalog/pubkey.go`; kunci privat hanya di `.local/` laptop
   pemilik. Mengganti kunci = rilis agent.
@@ -81,6 +84,11 @@ Menambah printer yang didukung TIDAK boleh lagi menuntut rilis agent (setelah PR
   (siapa, kapan, versi, commit, isi, hasil pilot). **Saluran pilot = GitHub PRE-RELEASE**
   (armada Velopack dan `releases/latest/download` mengabaikannya); promosi = hapus centang
   pre-release, tanpa rebuild. Jangan menumpuk > 9 pre-release lebih baru dari rilis penuh.
+- **Satu pintu pasang pembaruan (sejak 1.6.0):** paket yang terunduh hanya dipasang lewat
+  `Updater.TryApplyWhenSafe` dengan syarat `UpdateGate.DecideUpdateApply` (agen menganggur 10 menit dan
+  tidak ada program lain yang hidup dari folder pemasangan, atau saat agen dinyalakan); jangan menambah
+  panggilan `ApplyUpdatesAndRestart` lain dan jangan mencabut `SetAutoApplyOnStartup(False)` — dijaga
+  langkah CI "Satu pintu pasang pembaruan".
 - Rilis penuh = SELURUH armada dalam ≤ 6 jam + saat PC dimulai ulang, dan tidak ada jalan
   pulang otomatis (Velopack tidak pernah menawarkan versi lebih rendah). Karena itu: pilot dulu
   di PC uji pemilik + Vin Jaya (papan printer PR-13).

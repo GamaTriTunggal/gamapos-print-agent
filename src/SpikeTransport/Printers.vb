@@ -28,8 +28,9 @@ Module Printers
             Try
                 Dim path As String = AppPaths.ConfigPath()
                 If File.Exists(path) Then
-                    Dim d = JsonConvert.DeserializeObject(Of Dictionary(Of String, String))(File.ReadAllText(path))
-                    If d IsNot Nothing Then m = New Dictionary(Of String, String)(d, StringComparer.OrdinalIgnoreCase)
+                    ' Pembaca yang SAMA dengan penilai salinan (ConfigBackup.ParseRoleMap, DA-45); Nothing = tidak terbaca.
+                    Dim d As Dictionary(Of String, String) = ConfigBackup.ParseRoleMap(File.ReadAllText(path))
+                    If d IsNot Nothing Then m = d
                 End If
             Catch
                 ' abaikan parse/IO error → peta kosong → fallback default Windows
@@ -136,6 +137,7 @@ Module Printers
                     File.Move(tmp, path)
                 End If
                 _map = Nothing   ' invalidasi cache → cetak berikutnya pakai config baru
+                RefreshConfigBackup(json)   ' DA-45: salinan di luar folder pemasangan; gagal = satu baris log, balasan tetap ok
             End SyncLock
             Return JsonConvert.SerializeObject(New Dictionary(Of String, Object) From {{"ok", True}})
         Catch ex As Exception
@@ -153,8 +155,8 @@ Module Printers
             Try
                 Dim cur As String = AppPaths.ConfigPath()
                 If File.Exists(cur) Then
-                    Dim d = JsonConvert.DeserializeObject(Of Dictionary(Of String, String))(File.ReadAllText(cur))
-                    If d IsNot Nothing Then m = New Dictionary(Of String, String)(d, StringComparer.OrdinalIgnoreCase)
+                    Dim d As Dictionary(Of String, String) = ConfigBackup.ParseRoleMap(File.ReadAllText(cur))
+                    If d IsNot Nothing Then m = d
                 End If
             Catch
                 ' file korup/tak terbaca → mulai dari map kosong (kita hanya set 1 peran, aman)
@@ -176,7 +178,43 @@ Module Printers
                 File.Move(tmp, path)
             End If
             _map = Nothing   ' invalidasi cache → cetak berikutnya pakai config baru
+            RefreshConfigBackup(json)   ' DA-45: salinan ikut diperbarui; gagal = satu baris log, peran tetap tersimpan
         End SyncLock
+    End Sub
+
+    ' ── Salinan printers.json di %APPDATA%\GamaPrintAgent (DA-45 papan gamapos-go-2 `board-desktop-app`, P-1202) ──
+    ' Setup.exe yang dijalankan di atas agen terpasang mengosongkan %LOCALAPPDATA%\GamaPrintAgent, termasuk
+    ' printers.json. Aturan dan langkah berkasnya di ConfigBackup.vb; di sini hanya jalur, kunci, dan log.
+
+    ' Dipanggil SEKALI di Program.Main oleh agen pertama, sebelum pendengar HTTP mulai dan sebelum
+    ' printers.json dibaca: printers.json tidak ada + salinan layak dipakai → dipulihkan; printers.json
+    ' ada → isinya yang menang, salinan disamakan. Tidak pernah melempar galat: agen tetap menyala.
+    Public Sub SyncConfigBackupAtStartup()
+        Try
+            SyncLock ConfigLock
+                ConfigBackup.SyncAtStartup(AppPaths.ConfigPath(), AppPaths.ConfigBackupPath(), AddressOf LogConfig)
+                _map = Nothing   ' peta dibaca ulang dari berkas yang (mungkin) baru dipulihkan
+            End SyncLock
+        Catch
+        End Try
+    End Sub
+
+    ' Dipanggil di bawah ConfigLock sesudah printers.json BERHASIL ditulis. Tidak pernah melempar galat:
+    ' salinan yang gagal ditulis tidak boleh menggagalkan penyimpanan pemetaan atau mengubah balasan HTTP.
+    Private Sub RefreshConfigBackup(json As String)
+        Try
+            ConfigBackup.SaveBackup(AppPaths.ConfigBackupPath(), json, AddressOf LogConfig)
+        Catch
+        End Try
+    End Sub
+
+    ' Baris log berawalan tetap "Config: " (pola "Update: " di Updater.vb). Hanya jumlah peran dan
+    ' jenis galat; tidak ada isi nota.
+    Private Sub LogConfig(text As String)
+        Try
+            Console.WriteLine(DateTime.Now.ToString("HH:mm:ss") & " Config: " & text)
+        Catch
+        End Try
     End Sub
 
     <DllImport("winspool.drv", CharSet:=CharSet.Auto, SetLastError:=True)>

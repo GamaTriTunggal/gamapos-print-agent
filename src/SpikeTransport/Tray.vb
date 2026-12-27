@@ -49,6 +49,13 @@ Friend Class TrayContext
         _updateTimer = New System.Windows.Forms.Timer() With {.Interval = 15000}
         AddHandler _updateTimer.Tick, AddressOf OnUpdateTick
         _updateTimer.Start()
+
+        ' DA-04 (c): syarat pasang ditanyakan tiap menit sejak agen menyala — bukan hanya sesudah
+        ' unduhan di proses ini. Paket yang terunduh sebelum agen dimatikan ikut terlihat, karena
+        ' keberadaannya dibaca dari Velopack (folder packages), bukan dari ingatan program.
+        _applyTimer = New System.Windows.Forms.Timer() With {.Interval = 60000}
+        AddHandler _applyTimer.Tick, AddressOf OnApplyTick
+        _applyTimer.Start()
     End Sub
 
     ' Ikon = ikon exe (di-set via <ApplicationIcon> = gamapos.ico). Fallback ke ikon sistem.
@@ -111,22 +118,30 @@ Friend Class TrayContext
             Catch
             End Try
         End If
-        If Updater.HasStagedUpdate() AndAlso _applyTimer Is Nothing Then
-            ' Terapkan sendiri saat menganggur ≥ 10 menit (K-16 #7) — dicek tiap menit.
-            _applyTimer = New System.Windows.Forms.Timer() With {.Interval = 60000}
-            AddHandler _applyTimer.Tick, AddressOf OnApplyTick
-            _applyTimer.Start()
-        End If
     End Function
 
     Private _applyTimer As System.Windows.Forms.Timer = Nothing
+    Private _lastApplyTickTimestamp As Long = Stopwatch.GetTimestamp()
 
+    ' Tiap menit (UI thread): pasang paket terunduh bila aman. Seluruh syaratnya di
+    ' UpdateGate.DecideUpdateApply — menganggur 10 menit (K-16 #7), Pasang otomatis tidak berjalan,
+    ' dan tidak ada program lain yang hidup dari folder pemasangan (DA-04).
     Private Sub OnApplyTick(sender As Object, e As EventArgs)
-        If Not Updater.HasStagedUpdate() Then Return
-        If Not Program.IdleFor(TimeSpan.FromMinutes(10)) Then Return
-        If PrinterSetup.IsRunning() Then Return
-        If _applyTimer IsNot Nothing Then _applyTimer.Stop()
-        Updater.ApplyStagedAndRestart()
+        ' Detak yang datang jauh lebih lambat dari 60 detik = komputer baru bangun dari tidur. Waktu
+        ' tidur bukan "agen menganggur": jarak detak itu dikeluarkan dari lama menganggur (waktu menyala
+        ' sebelum tidur tetap terhitung), dan detak ini tidak memasang, supaya pembaruan tidak terpasang
+        ' pada detik pertama kasir membuka komputer.
+        Dim tickTimestamp As Long = Stopwatch.GetTimestamp()
+        Dim sinceLastTick As TimeSpan = UpdateGate.ElapsedBetween(_lastApplyTickTimestamp, tickTimestamp, Stopwatch.Frequency)
+        _lastApplyTickTimestamp = tickTimestamp
+        If UpdateGate.IsResumeGap(sinceLastTick) Then
+            Program.ExcludeFromIdle(sinceLastTick)
+            Updater.WriteLog("pemeriksaan berkala terlambat " & CLng(Math.Floor(sinceLastTick.TotalMinutes)).ToString() &
+                             " menit (komputer baru bangun) — waktu itu tidak dihitung; lama menganggur kini " &
+                             CLng(Math.Floor(Program.IdleTime().TotalMinutes)).ToString() & " menit")
+            Return
+        End If
+        Updater.TryApplyWhenSafe(UpdateApplyTrigger.Periodic)
     End Sub
 
 End Class

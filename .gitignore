@@ -43,3 +43,6 @@ Thumbs.db
 ## Keluaran pack.ps1 (rilis dibangun di VM; artefak diunggah ke GitHub Release, bukan di-commit)
 publish/
 Releases/
+
+## Paket uji lain dari ci/test-package.ps1 (DA-09) — tidak pernah di-commit
+Releases-*/

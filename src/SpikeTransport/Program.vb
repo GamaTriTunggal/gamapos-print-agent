@@ -32,14 +32,29 @@ Module Program
     Private Const SchemaVersion As Integer = 1
 
     ' Waktu aktivitas terakhir (cetak / pemasangan) — penerapan update saat MENGANGGUR (K-16 #7).
-    Private _lastActivityUtc As DateTime = DateTime.UtcNow
+    ' Dicatat sebagai bacaan penghitung waktu tetap (Stopwatch), BUKAN jam dinding: jam Windows yang
+    ' dimajukan atau dimundurkan tidak mengubah lama menganggur. Ditulis dari thread cetak dan dibaca
+    ' dari thread UI, karena itu lewat Interlocked.
+    Private _lastActivityTimestamp As Long = System.Diagnostics.Stopwatch.GetTimestamp()
 
     Friend Sub MarkActivity()
-        _lastActivityUtc = DateTime.UtcNow
+        Interlocked.Exchange(_lastActivityTimestamp, System.Diagnostics.Stopwatch.GetTimestamp())
     End Sub
 
-    Friend Function IdleFor(span As TimeSpan) As Boolean
-        Return DateTime.UtcNow - _lastActivityUtc >= span
+    ' Mengeluarkan `duration` (waktu komputer tidur) dari lama menganggur: catatan aktivitas terakhir
+    ' dimajukan sebesar itu, paling jauh sampai sekarang (UpdateGate.ShiftActivityTimestamp). Bila
+    ' thread cetak mencatat aktivitas di sela hitungan ini, catatan cetak itu yang menang.
+    Friend Sub ExcludeFromIdle(duration As TimeSpan)
+        Dim current As Long = Interlocked.Read(_lastActivityTimestamp)
+        Dim shifted As Long = UpdateGate.ShiftActivityTimestamp(current, System.Diagnostics.Stopwatch.GetTimestamp(),
+                                                                duration, System.Diagnostics.Stopwatch.Frequency)
+        Interlocked.CompareExchange(_lastActivityTimestamp, shifted, current)
+    End Sub
+
+    ' Sudah berapa lama tanpa cetak / Pasang otomatis. Salah satu fakta syarat pasang (UpdateGate, DA-04).
+    Friend Function IdleTime() As TimeSpan
+        Return UpdateGate.ElapsedBetween(Interlocked.Read(_lastActivityTimestamp),
+                                         System.Diagnostics.Stopwatch.GetTimestamp(), System.Diagnostics.Stopwatch.Frequency)
     End Function
 
     Public Function AgentVersionString() As String
@@ -101,14 +116,43 @@ Module Program
     Sub Main()
         ' Velopack: tangani lifecycle install/update — HARUS paling awal (saat dipanggil installer/updater
         ' ia memproses arg lalu keluar). Tanpa baris ini, install/auto-update tak berjalan benar.
-        VelopackApp.Build().Run()
+        '
+        ' DA-04 (b), papan gamapos-go-2 `board-desktop-app`: pasang otomatis bawaan Velopack saat program
+        ' dinyalakan DIMATIKAN. Bawaannya menyala dan berjalan di sini — SEBELUM pemeriksaan agen kedua —
+        ' sehingga exe agen mana pun yang dinyalakan memasang paket terunduh dan Update.exe mematikan
+        ' semua program dari folder pemasangan. Pemasangan kini hanya lewat Updater.TryApplyWhenSafe.
+        Dim lifecycle As VelopackApp = VelopackApp.Build()
+        lifecycle.SetAutoApplyOnStartup(False)
+        lifecycle.OnRestarted(Sub(installed As SemanticVersion) Updater.MarkRestartedByUpdater())
+        lifecycle.Run()
 
         ' Single-instance (per sesi user): cegah dua agent rebutan port 9111 + file log.
         Dim createdNew As Boolean = False
         _instanceMutex = New Mutex(True, "GamaPrintAgent_SingleInstance_9111", createdNew)
-        If Not createdNew Then Return   ' sudah ada instance → keluar diam-diam
+        If Not createdNew Then Return   ' sudah ada instance → keluar diam-diam (dan tidak pernah memasang pembaruan)
 
         AppPaths.SetupLogging()   ' Console.WriteLine → file log (WinExe tak punya jendela console)
+
+        ' DA-04 (c): agen pertama baru menyala dan belum melayani apa pun → paket yang sudah terunduh
+        ' dipasang SEKARANG bila syaratnya terpenuhi (tanpa menunggu 10 menit). Bila memasang, proses
+        ' berakhir di dalam panggilan ini dan Velopack menyalakan versi baru.
+        Updater.MarkPrimaryInstance()
+        ' Satu-satunya argumen baris perintah yang dibaca agen: versi yang dititipkan proses sebelumnya
+        ' saat menyerahkan pemasangan ke Velopack ("--update-attempted=<versi>"). Dibaca sesudah kunci
+        ' agen tunggal, jadi agen kedua dan agen yang dinyalakan tanpa argumen berperilaku seperti dulu.
+        Updater.NoteCommandLine(Environment.GetCommandLineArgs())
+        Updater.TryApplyWhenSafe(UpdateApplyTrigger.Startup)
+
+        ' DA-45 (papan gamapos-go-2 `board-desktop-app`; P-1202): Setup.exe yang dijalankan di atas agen
+        ' terpasang mengosongkan %LOCALAPPDATA%\GamaPrintAgent, termasuk printers.json. Bila printers.json
+        ' tidak ada dan salinannya di %APPDATA%\GamaPrintAgent layak dipakai, pulihkan SEKARANG; bila ada,
+        ' salinan disamakan. Letaknya disengaja: sesudah lifecycle.Run() (kait Velopack --veloapp-* berakhir
+        ' di sana dan tidak pernah sampai ke sini), sesudah kunci agen tunggal (agen kedua tidak menyentuh
+        ' berkas), sesudah pintu pasang pembaruan (proses yang menyerahkan diri ke Update.exe tidak perlu
+        ' memulihkan; versi baru yang dinyalakannya melakukannya), dan SEBELUM StartServer — pembaca pertama
+        ' printers.json (Printers.ConfigSummary) dan pendengar HTTP. Tidak pernah melempar galat.
+        Printers.SyncConfigBackupAtStartup()
+
         AutoStart.Enable()        ' daftar auto-start (HKCU Run) — agent jalan otomatis tiap login user
         RecipeCatalog.Load()      ' PR-12: benih → salinan terakhir-berhasil; server disegarkan oleh timer tray
         Application.EnableVisualStyles()

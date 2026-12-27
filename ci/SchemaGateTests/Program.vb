@@ -8,6 +8,12 @@ Imports System.Linq
 
 Module Program
     Sub Main(args As String())
+        ' Mode bantu UpdateGateTests (DA-04): menjadi "program kedua dari folder yang sama" lalu diam
+        ' sampai dimatikan induknya (paling lama semenit). Tidak menjalankan uji apa pun.
+        If args.Length = 1 AndAlso args(0) = UpdateGateTests.HoldArgument Then
+            Threading.Thread.Sleep(60000)
+            Return
+        End If
         If args.Length < 1 OrElse args.Length > 4 OrElse Not IO.Directory.Exists(args(0)) OrElse
            (args.Length >= 2 AndAlso Not IO.Directory.Exists(args(1))) OrElse
            (args.Length >= 3 AndAlso Not IO.Directory.Exists(args(2))) OrElse
@@ -103,6 +109,9 @@ Module Program
         StatusModelTests.Run()
         StagingBridgeTests.Run(IO.Path.Combine(args(0), "v2"))
         CodeLengthTests.Run(IO.Path.Combine(args(0), "v2"))
+        UpdateGateTests.Run()
+        ConfigBackupTests.Run()
+        DownloadGuardTests.Run()
         If args.Length >= 2 Then CheckGoReceivableV2(args(1))
         If args.Length >= 3 Then CheckGoSaleV2(args(2))
         If args.Length = 4 Then CheckGoReturnV2(args(3))

@@ -5,6 +5,13 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Paket UJI versi tertentu (DA-09). Hanya berkas hasil run; workflow ini tidak pernah membuat rilis.
+  workflow_dispatch:
+    inputs:
+      test_version:
+        description: "Paket UJI versi X.Y.Z persis (bukan rilis). Kosong = tiga paket pra-rilis X.Y.Z-test.N.* dari versi vbproj"
+        required: false
+        default: ""
 jobs:
   build-smoke:
     runs-on: windows-latest
@@ -14,16 +21,71 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
+      # Kedua pemindaian di bawah mencakup SEMUA berkas .vb di bawah src\ (bukan hanya proyek agen):
+      # pack.ps1 -ExtraProjects memasukkan exe proyek lain ke paket yang sama (DA-09).
       - name: Larangan uninstall driver (aturan mutlak 2) — hanya boleh muncul di komentar
         shell: pwsh
         run: |
-          $hits = Select-String -Path src/SpikeTransport/*.vb -Pattern '/s /uninstall|printui|Remove-Printer|/dl ' |
+          $sources = Get-ChildItem src -Recurse -Filter *.vb | Where-Object { $_.FullName -notmatch '[\\/](bin|obj)[\\/]' }
+          $hits = $sources | Select-String -Pattern '/s /uninstall|printui|Remove-Printer|/dl ' |
                   Where-Object { $_.Line.TrimStart() -notmatch "^'" }
           if ($hits) { $hits | ForEach-Object { Write-Host $_ }; throw "jalur kode uninstall/hapus printer ditemukan" }
+      - name: Satu pintu pasang pembaruan (DA-04) — hanya Updater.TryApplyWhenSafe yang boleh memasang
+        shell: pwsh
+        run: |
+          $sources = Get-ChildItem src -Recurse -Filter *.vb | Where-Object { $_.FullName -notmatch '[\\/](bin|obj)[\\/]' }
+          if (@($sources).Count -lt 10) { throw "pemindaian src tidak menemukan berkas .vb" }
+          $updater = (Resolve-Path src/SpikeTransport/Updater.vb).Path
+          $program = (Resolve-Path src/SpikeTransport/Program.vb).Path
+          $calls = @($sources | Select-String -Pattern 'ApplyUpdatesAndRestart|ApplyUpdatesAndExit|WaitExitThenApplyUpdates|UpdateExe\.Apply' |
+                     Where-Object { $_.Line.TrimStart() -notmatch "^'" })
+          $outside = @($calls | Where-Object { $_.Path -ne $updater })
+          if ($outside.Count -gt 0 -or $calls.Count -ne 1) { $calls | ForEach-Object { Write-Host $_ }; throw "panggilan pasang pembaruan harus tepat satu, di src/SpikeTransport/Updater.vb" }
+          # Hanya program utama (agen) yang menjalankan siklus hidup Velopack; exe lain di paket tidak (DA-04 b).
+          $lifecycle = @($sources | Select-String -Pattern 'VelopackApp' | Where-Object { $_.Line.TrimStart() -notmatch "^'" })
+          $elsewhere = @($lifecycle | Where-Object { $_.Path -ne $program })
+          if ($elsewhere.Count -gt 0 -or $lifecycle.Count -lt 1) { $lifecycle | ForEach-Object { Write-Host $_ }; throw "VelopackApp hanya boleh dipakai di src/SpikeTransport/Program.vb" }
+          $off = @(Select-String -Path src/SpikeTransport/Program.vb -Pattern 'SetAutoApplyOnStartup\(False\)' |
+                   Where-Object { $_.Line.TrimStart() -notmatch "^'" })
+          if ($off.Count -ne 1) { throw "SetAutoApplyOnStartup(False) harus ada tepat sekali di Program.vb" }
+      # P-1209: toko hanya memakai sumber GitHub; sumber uji memakai SimpleWebSource. Keduanya harus diberi pengunduh
+      # yang mengakhiri unduhan macet. Bukti mesin uji hanya menjangkau sumber uji, jadi sumber GitHub dijaga di sini.
+      - name: Pengunduh ber-batas jeda terpasang di kedua sumber pembaruan (P-1209)
+        shell: pwsh
+        run: |
+          $sources = Get-ChildItem src -Recurse -Filter *.vb | Where-Object { $_.FullName -notmatch '[\\/](bin|obj)[\\/]' }
+          $made = @($sources | Select-String -Pattern 'New\s+(GithubSource|SimpleWebSource)\s*\(' | Where-Object { $_.Line.TrimStart() -notmatch "^'" })
+          # Pengunduh harus berada DI DALAM kurung pembuat sumber itu sendiri: di antara keduanya tidak boleh ada
+          # kurung tutup atau tanda petik (argumen yang dikomentari di tempat tidak lolos).
+          $guarded = @($made | Where-Object { $_.Line -match 'New\s+(GithubSource|SimpleWebSource)\s*\([^'')]*,\s*New\s+StallAwareDownloader\s*\(\s*\)\s*\)\s*$' })
+          $made | ForEach-Object { Write-Host $_ }
+          if ($made.Count -ne 2 -or $guarded.Count -ne 2) { throw "tiap sumber pembaruan (GithubSource, SimpleWebSource) harus dibuat dengan New StallAwareDownloader() sebagai pengunduhnya" }
+          if (@($made | Where-Object { $_.Line -match 'GithubSource' }).Count -ne 1 -or @($made | Where-Object { $_.Line -match 'SimpleWebSource' }).Count -ne 1) { throw "harus ada tepat satu GithubSource dan satu SimpleWebSource" }
+      # Versi Velopack di vbproj menentukan pustaka di dalam agen DAN alat pembuat paket (ci/install-vpk.ps1):
+      # menaikkannya mengganti Setup.exe dan Update.exe di semua toko. Karena itu harus cocok dengan versi yang
+      # dicatat disetujui di jurnal rilis; menaikkannya = ubah vbproj dan baris jurnal itu, dengan alasannya.
+      - name: Versi Velopack = versi yang disetujui di jurnal rilis (DA-05)
+        shell: pwsh
+        run: |
+          $wanted = ./ci/install-vpk.ps1 -PrintOnly
+          $approved = @(Select-String -Path docs/release-journal.md -Pattern '^- \*\*Versi Velopack yang disetujui untuk rilis: `([^`]+)`\*\*')
+          if ($approved.Count -ne 1) { throw "docs/release-journal.md harus memuat tepat satu baris 'Versi Velopack yang disetujui untuk rilis'" }
+          $recorded = $approved[0].Matches[0].Groups[1].Value
+          if ($recorded -ne $wanted) { throw "Velopack di vbproj ($wanted) belum disetujui di jurnal rilis ($recorded): catat keputusannya di docs/release-journal.md bagian Catatan gerbang" }
+          Write-Host "Velopack $wanted = versi yang disetujui di jurnal rilis."
+          # Proyek uji yang memakai pengunduh agen (P-1209) harus diuji dengan Velopack yang sama.
+          foreach ($proj in 'ci/SchemaGateTests/SchemaGateTests.vbproj', 'ci/UpdateGateNet48Tests/UpdateGateNet48Tests.vbproj') {
+            $m = @(Select-String -Path $proj -Pattern '<PackageReference Include="Velopack" Version="([^"]+)"')
+            if ($m.Count -ne 1 -or $m[0].Matches[0].Groups[1].Value -ne $wanted) { throw "$proj harus merujuk Velopack $wanted (sama dengan vbproj agen)" }
+          }
       - name: Build (Release, net48)
         run: dotnet build src/SpikeTransport/SpikeTransport.vbproj -c Release --nologo
       - name: Gerbang schema v1/v2 tanpa printer
         run: dotnet run --project ci/SchemaGateTests/SchemaGateTests.vbproj -c Release -- fixtures
+      # Uji syarat pasang yang sama, di runtime agen: pengurai alamat (System.Uri) dan pembacaan jalur
+      # proses .NET Framework 4.8 berbeda dari .NET 8 yang menjalankan langkah di atas.
+      - name: Syarat pasang pembaruan di .NET Framework 4.8 (runtime agen)
+        run: dotnet run --project ci/UpdateGateNet48Tests/UpdateGateNet48Tests.vbproj -c Release
       - name: Smoke (listener :9111, bentuk endpoint, 17 fixtures ke printer virtual)
         shell: pwsh
         run: ./ci/smoke.ps1 -Exe (Resolve-Path src/SpikeTransport/bin/Release/net48/GamaPrintAgent.SpikeTransport.exe)
@@ -45,3 +107,55 @@ jobs:
           name: agent-logs
           path: ${{ env.LOCALAPPDATA }}\GamaPrintAgent\logs\
           if-no-files-found: ignore
+
+  # DA-09 (papan gamapos-go-2 board-desktop-app): paket uji TANPA rilis. pack.ps1 yang sama
+  # dengan alur rilis dijalankan di tiap PR; hasilnya disimpan sebagai berkas hasil run
+  # (diambil dengan `gh run download`), BUKAN sebagai rilis/pre-release GitHub. Tiga paket
+  # berversi pra-rilis (ci/test-package.ps1): pasang baru, "versi berikutnya", dan paket di
+  # bawah semua rilis untuk menguji jalur GitHub Releases. Job ini tidak punya izin menulis
+  # ke repo, jadi tidak bisa membuat rilis atau tag.
+  # Tidak berjalan untuk PR dari fork: installer hasil kode di luar repo ini tidak boleh
+  # tersimpan sebagai berkas hasil run repo resmi dengan nama yang sama.
+  test-package:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Pasang vpk (versi = paket NuGet Velopack di vbproj)
+        shell: pwsh
+        run: ./ci/install-vpk.ps1
+      - name: Paket uji (pack.ps1, tanpa rilis)
+        id: pack
+        shell: pwsh
+        env:
+          TEST_VERSION: ${{ inputs.test_version }}
+        run: ./ci/test-package.ps1 -Version "$env:TEST_VERSION"
+      - name: Simpan paket uji
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-package-${{ steps.pack.outputs.version }}
+          path: Releases/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Simpan paket uji versi berikutnya
+        if: steps.pack.outputs.next_version != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-package-next-${{ steps.pack.outputs.next_version }}
+          path: Releases-next/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Simpan paket uji jalur GitHub Releases
+        if: steps.pack.outputs.github_path_version != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-package-github-path-${{ steps.pack.outputs.github_path_version }}
+          path: Releases-github-path/
+          if-no-files-found: error
+          retention-days: 30

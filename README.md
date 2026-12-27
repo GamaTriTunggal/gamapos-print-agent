@@ -87,12 +87,18 @@ src/SpikeTransport/      → seluruh kode agent (nama folder warisan spike Juni 
   RecipeCatalog.vb       → katalog resep: benih → disk → server, verifikasi Ed25519, anti-rollback
   DeviceProbe.vb         → WMI: perangkat USB resep hadir? antrean online? (hanya alur Pasang Otomatis)
   Updater.vb, Tray.vb, AutoStart.vb, AppPaths.vb → auto-update Velopack, ikon tray, Run key HKCU, jalur data
+  ConfigBackup.vb        → salinan printers.json di %APPDATA% + pemulihan saat menyala (DA-45; aturan murni + langkah berkas, teruji)
+  UpdateGate.vb, InstallFolderProcesses.vb → syarat pasang pembaruan (fungsi murni, teruji) + daftar proses dari folder pemasangan
 fixtures/                → 17 sample JSON per jobType (uji Lapis 1 + smoke CI); fixtures/catalog/ = katalog uji v0 bertanda tangan
 reference/               → PDF "kebenaran" hasil cetak app VB.NET lama (pembanding visual)
 lib/                     → Microsoft.VisualBasic.PowerPacks.dll (di-vendor; bukan NuGet)
 ci/smoke.ps1             → smoke di runner Windows (lihat §CI)
+ci/SchemaGateTests/      → uji fungsi murni tanpa printer (schema, layout v2, jendela Status, syarat pasang pembaruan, salinan pemetaan printer) + daftar proses sungguhan di Windows
+ci/UpdateGateNet48Tests/ → uji syarat pasang pembaruan yang sama (berkas dibagi) di .NET Framework 4.8, runtime agen; hanya di Windows
+ci/install-vpk.ps1       → pasang CLI `vpk` pada versi paket NuGet Velopack di vbproj (satu tempat versi)
+ci/test-package.ps1      → paket UJI tanpa rilis: tiga paket berversi pra-rilis lewat pack.ps1 (lihat §CI)
 docs/                    → RELEASE.md (ceklis), release-journal.md
-pack.ps1                 → bangun installer + paket update (Velopack)
+pack.ps1                 → bangun installer + paket update (Velopack); parameter judul/proyek tambahan/folder hasil untuk paket uji
 printers.example.json    → contoh peta peran → printer
 ```
 
@@ -174,18 +180,163 @@ Exe berjalan dari folder berversi Velopack (`%LOCALAPPDATA%\GamaPrintAgent\curre
 | `…\GamaPrintAgent\setup\` · `…\catalog\` | cache paket golden · katalog terakhir-berhasil |
 | `…\GamaPrintAgent\jobs\` · `debug.flag` · `default-printer-restore.txt` | body job (hanya saat debug) · sakelar debug · penanda pemulihan printer default |
 | `%APPDATA%\GamaPrintAgent\device-id` | GUID perangkat (dibuat sekali, dilaporkan `/health`; bertahan lintas uninstall) |
+| `%APPDATA%\GamaPrintAgent\printers.backup.json` | SALINAN `printers.json` (sejak 1.6.0, DA-45): hanya nama printer per peran. Ditulis ulang tiap kali `printers.json` berhasil disimpan; dipakai memulihkan `printers.json` saat agen menyala (lihat di bawah) |
+
+**`Setup.exe` di atas agen yang sudah terpasang mengosongkan `%LOCALAPPDATA%\GamaPrintAgent\`** (versi lebih lama, sama, atau
+lebih baru; terbukti di mesin uji Windows 11 — P-1202 register `gamapos-go-2`, butir DA-45 papan `board-desktop-app`).
+Folder `%APPDATA%\GamaPrintAgent\` tidak ikut dikosongkan, dan pembaruan otomatis lewat `Update.exe` tidak menghapus apa
+pun. Sejak 1.6.0 pemetaan printer bertahan lewat salinannya; letak `printers.json` sendiri tidak berpindah:
+
+- Tiap kali `printers.json` berhasil disimpan (`POST /printers/config`, auto-map Pasang Otomatis), salinan ditulis dengan
+  isi yang sama. Salinan yang gagal ditulis tidak menggagalkan penyimpanan dan tidak mengubah balasan HTTP.
+- Saat agen pertama menyala (`Printers.SyncConfigBackupAtStartup` di `Program.Main`: sesudah kait Velopack, sesudah kunci
+  agen tunggal, sebelum pendengar `:9111`): `printers.json` tidak ada dan salinan layak dipakai → salinan menjadi
+  `printers.json`; `printers.json` ada → isinya yang menang dan salinan disamakan; selain itu tidak berbuat apa-apa.
+  "Layak dipakai" = terbaca oleh pembaca yang sama dengan `printers.json` (`ConfigBackup.ParseRoleMap`) dan memetakan
+  paling sedikit satu peran. Keputusannya fungsi murni (`ConfigBackup.DecideStartupAction`), diuji di `ci/SchemaGateTests`.
+- Semua penulisan atomik (berkas sementara di folder yang sama, lalu ganti). Kegagalan apa pun = satu baris log; agen
+  tetap menyala.
+- Jejak: baris `HH:mm:ss Config: …` di log agen (`dipulihkan dari salinan (N peran)`, `disamakan dengan printers.json`,
+  `diperbarui`, `GAGAL …` dengan jenis + kode galat saja).
+- Yang TIDAK disalin dan ikut hilang saat `Setup.exe` dijalankan di atas agen terpasang: `logs\`, `jobs\`, `setup\`,
+  `catalog\` (agen kembali ke benih lalu menyegarkan dari server), `debug.flag`, dan penanda pemulihan printer default.
+- `Setup.exe` 1.6.0 di atas agen **1.5.1 ke bawah** tidak bisa memulihkan bila komputer itu belum pernah menjalankan
+  1.6.0 ke atas: agen lama tidak pernah menulis salinan. Agen yang naik ke 1.6.0 lewat pembaruan otomatis menulis
+  salinannya saat pertama menyala. Bila komputer itu PERNAH menjalankan 1.6.0 ke atas (lalu diturunkan dengan `Setup.exe`
+  1.5.1), salinan lama dari masa itu yang dipulihkan, bukan pemetaan yang dibuat selama 1.5.1; karena itu turun ke 1.5.1
+  disertai menghapus `printers.backup.json`.
+- Salinan dipulihkan apa adanya, tanpa dicocokkan dengan printer yang terpasang (`%APPDATA%` = folder Roaming). Salinan
+  dari komputer lain atau dari printer yang sudah dilepas membuat cetak peran itu DITOLAK (`PRINTER_NOT_FOUND`; label QR:
+  `Printer QRLABEL … tidak ditemukan`) sampai dipetakan ulang di Pengaturan → Printer — bukan jatuh ke printer default
+  Windows seperti peran yang tidak dipetakan.
+- `printers.json` yang ada tetapi tidak terbaca (0 byte, JSON rusak) tidak menimpa salinan: saat agen menyala salinan
+  yang layak dipakai dipulihkan menjadi `printers.json` (rincian: `docs/RELEASE.md` §Hal yang diketahui).
+- Mengosongkan pemetaan dengan sengaja = simpan semua peran kosong (`POST /printers/config`; salinan ikut kosong dan
+  tidak dipulihkan). Menghapus `printers.json` dengan tangan saja tidak cukup: salinan memulihkannya saat agen menyala
+  berikutnya; hapus kedua berkas. Salinan bertahan lintas uninstall, seperti `device-id`.
 
 Nota teks (PowerPacks) dicetak dengan mengganti printer default Windows **sesaat** lalu dikembalikan; label QR (PrintDocument)
 langsung menyasar printer peran.
 
+## Pembaruan diri (1.6.0 — papan `gamapos-go-2` `board-desktop-app`, DA-04 dan DA-08)
+
+Saat memasang pembaruan, Velopack mematikan **semua** proses yang exe-nya berada di folder pemasangan
+(`%LOCALAPPDATA%\GamaPrintAgent\`, termasuk `current\` dan `setup\`) lalu hanya menyalakan lagi program utama. Karena itu
+mengunduh dan memasang dipisah:
+
+- **Periksa + unduh** (`Updater.CheckAndStageAsync`): 15 dtk sesudah agen menyala, lalu tiap 6 jam. Paket hanya diunduh ke
+  `…\GamaPrintAgent\packages\`; tidak ada pemasangan di langkah ini.
+- **Pasang** hanya lewat satu pintu, `Updater.TryApplyWhenSafe`, yang ditanyakan saat agen pertama baru menyala dan tiap
+  menit sesudahnya. Syaratnya satu fungsi murni, `UpdateGate.DecideUpdateApply`, diuji di `ci/SchemaGateTests` (.NET 8)
+  dan `ci/UpdateGateNet48Tests` (.NET Framework 4.8, runtime agen). Pembaruan terpasang hanya bila SEMUA baris ini benar:
+
+  | Syarat | Dibaca dari |
+  |---|---|
+  | Ada paket terunduh yang lebih baru dari versi terpasang | Velopack `UpdateManager.UpdatePendingRestart` (isi folder `packages`), bukan ingatan program — paket yang terunduh sebelum agen dimatikan ikut terlihat |
+  | Proses ini agen pertama | kunci agen tunggal di `Program.Main`; agen kedua tidak pernah memasang |
+  | Saat baru menyala: bukan dinyalakan ulang oleh Velopack | kait `OnRestarted`. Velopack menyalakan ulang agen juga bila pemasangan gagal; tanpa syarat ini agen berputar |
+  | Pemasangan versi itu belum gagal di proses ini | saat memasang, agen menitipkan versi yang dicoba ke Velopack sebagai argumen `--update-attempted=<versi>` (`restartArgs`); `Update.exe` meneruskannya ke agen yang dinyalakannya lagi, baik sesudah berhasil maupun sesudah gagal. Dinyalakan ulang oleh Velopack dengan versi terpasang yang bukan versi yang dicoba = pemasangan gagal (`UpdateGate.FailedApplyVersion`) — juga bila paketnya sudah dihapus Velopack sendiri (paket tidak terbuka atau gagal diekstrak). Tanpa titipan (dinyalakan ulang oleh agen 1.5.1 ke bawah): paket yang masih menunggu = gagal. Versi itu tidak diunduh dan tidak dipasang lagi selama proses ini hidup — tiap percobaan mematikan agen dan menampilkan jendela kemajuan Velopack. Dicoba lagi sesudah agen dinyalakan berikutnya (masuk Windows berikutnya); versi lain yang terunduh kemudian tidak ikut tertahan. Yang tidak tertutup: `docs/RELEASE.md` §Hal yang diketahui |
+  | Sumber pembaruan masih menawarkan versi itu | pemeriksaan terakhir yang berhasil. Bila sumber tidak lagi menawarkan versi di atas versi terpasang (rilis ditarik), semua paket terunduh di atas versi terpasang dibuang dari `packages\`; yang berkasnya tidak bisa dibuang ditahan selama proses ini hidup. Pemeriksaan yang gagal (tanpa jaringan) tidak membuang apa pun |
+  | Tidak sedang memeriksa/mengunduh | bendera di `Updater` (unduhan juga menulis ulang `Update.exe`) |
+  | Pasang Otomatis driver tidak berjalan | `PrinterSetup.IsRunning()` |
+  | Agen menganggur 10 menit (tanpa cetak / Pasang Otomatis) | hanya pemeriksaan berkala; saat baru menyala tidak menunggu. Diukur dengan penghitung waktu tetap (`Stopwatch`), bukan jam dinding: mengubah jam Windows tidak mengubah hitungan. Komputer yang baru bangun dari tidur (detak pemeriksaan terlambat 3 menit atau lebih): detak itu tidak memasang, dan jarak detak itu dikurangkan dari lama menganggur (`UpdateGate.ShiftActivityTimestamp`) — waktu menyala sebelum tidur tetap terhitung, waktu tidur tidak. Tidur yang lebih pendek dari 3 menit tidak dikenali dan terhitung menganggur |
+  | Tidak ada program LAIN yang hidup dari folder pemasangan | daftar proses Windows (`InstallFolderProcesses.ScanFolder`): jalur exe tiap proses dibandingkan dengan folder pemasangan; agen sendiri dikecualikan lewat nomor prosesnya; folder pemasangan diseragamkan dulu ke bentuk jalur daftar proses (`UpdateGate.AlignInstallFolder`) supaya agen selalu mengenali dirinya. Daftar hanya dibaca bila semua syarat lain sudah terpenuhi (`UpdateGate.NeedsProcessScan`), bukan tiap menit. Saat baru menyala diperiksa ulang paling lama 3 detik: peluncur Velopack (ikon → `Update.exe start`) masih hidup sesaat. Bacaan ulang yang gagal sesudah program lain terlihat dihitung "masih menunggu", bukan "aman" (`UpdateGate.StartupRecheckDecision`) |
+  | Daftar proses terbaca | pemeriksaan berkala: tidak terbaca (atau agen tidak mengenali dirinya di daftar) = tidak memasang. **Saat baru menyala** daftar yang tidak terbaca TIDAK menahan pemasangan selama tidak ada program lain yang terlihat — sama dengan agen 1.5.1 saat menyala. Alasannya: pasang otomatis bawaan Velopack sudah dimatikan, jadi komputer yang daftar prosesnya selalu gagal dibaca akan berhenti memperbarui diri selamanya dan hanya tertolong `Setup.exe` |
+
+- Pasang otomatis bawaan Velopack saat program dinyalakan **dimatikan** (`SetAutoApplyOnStartup(False)` di `Program.Main`).
+  Bawaannya menyala dan berjalan sebelum pemeriksaan agen kedua, sehingga exe agen mana pun yang dinyalakan akan memasang.
+  Jangan dicabut, dan jangan menambah panggilan `ApplyUpdatesAndRestart` / `WaitExitThenApplyUpdates` di tempat lain.
+  Program lain yang kelak ikut di paket (`pack.ps1 -ExtraProjects`) tidak memakai `VelopackApp`. Keduanya dijaga langkah CI
+  "Satu pintu pasang pembaruan", yang memindai semua berkas `.vb` di bawah `src\`.
+- Versi 1.1.0 sampai 1.5.1 memanggil `WaitExitThenApplyUpdates` langsung sesudah unduh. Menurut kode Velopack 1.2.0,
+  `Update.exe` menunggu proses agen paling lama 60 detik lalu tetap memasang, jadi pembaruan terpasang kira-kira semenit
+  sesudah terunduh, bukan sesudah 10 menit menganggur. Pengamatannya di mesin uji = butir DA-02 papan.
+- **Rilis yang ditarik.** Sejak 1.6.0 jarak terunduh ke terpasang bisa berjam-jam. Menandai rilis pre-release lagi
+  menahan komputer yang belum mengunduh, dan komputer yang sudah mengunduh membuang paketnya pada pemeriksaan berikutnya
+  yang BERHASIL. Pemeriksaan berjalan tiap 6 jam; yang gagal (tanpa jaringan, GitHub menolak) tidak diulang lebih cepat,
+  jadi tidak ada batas waktu yang pasti. Yang TIDAK tertahan: komputer yang agennya dinyalakan lagi sebelum pemeriksaan
+  itu (memasang saat menyala), dan komputer yang sudah memasang. Yang dibuang hanya berkas paketnya: `Update.exe` di
+  folder pemasangan sudah ditimpa dengan milik rilis itu saat paket terunduh dan tidak dikembalikan (tidak berdampak
+  selama versi Velopack sama). Obat yang pasti tetap rilis bernomor lebih tinggi (`docs/RELEASE.md`).
+- **Unduhan yang berhenti di tengah** (P-1209 register `gamapos-go-2`). Velopack 1.2.0 membaca isi paket tanpa batas
+  waktu; sambungan yang putus diam-diam menahan unduhan dan kunci folder `packages` sampai agen dimatikan. Agen memberi
+  Velopack pengunduhnya sendiri (`StallAwareDownloader`, turunan pengunduh Velopack; hanya cara isi berkas dibaca yang
+  diganti): **lima menit tanpa satu byte pun** mengakhiri percobaan unduh itu. Velopack lalu mencoba sekali lagi
+  (perilaku bawaannya untuk galat apa pun: alamat yang sama berhuruf kecil); bila itu juga berhenti atau gagal, log
+  menulis `Update: unduhan <versi> berhenti: tidak ada data dari sumber pembaruan selama 5 menit (N byte diterima) —
+  dicoba lagi pada pemeriksaan berikutnya`, kunci folder `packages` lepas, dan pemeriksaan berikutnya (6 jam, atau saat
+  agen dinyalakan) mengunduh dari awal. Baris itu jadi muncul sekitar lima menit sesudah data terakhir bila percobaan
+  kedua langsung gagal (alamat berhuruf kecil tidak dikenal sumber, jaringan mati), dan sekitar sepuluh menit bila
+  percobaan kedua juga berhenti. Yang dihitung jeda tanpa data, bukan lama unduhan: sambungan lambat yang masih mengalir tidak pernah
+  diputus (`DownloadGuard.CopyWithStallGuardAsync`). Cetak tidak tersentuh: semua ini berjalan di luar jalur cetak.
+  Kedua sumber pembaruan di `Updater.ResolveSource` wajib diberi pengunduh ini (dijaga langkah CI "Pengunduh ber-batas
+  jeda"); batas lima menitnya dikunci uji.
+- **Berkas paket yang tidak terbaca** (P-1208). Velopack melewati unduhan bila berkas paket bernama sama sudah ada di
+  `packages\`, tanpa memeriksa isinya, dan tidak melaporkan berkas yang tidak bisa dibuka. Berkas yang rusak karena
+  listrik padam sesaat sesudah unduhan selesai (0 byte, terpotong, atau ujungnya berisi nol) dulu membuat versi itu
+  tidak pernah terpasang. Sekarang, sebelum mengunduh, berkas versi yang ditawarkan yang sudah ada diperiksa
+  (`DownloadGuard.ExistingPackageUsable`): dipakai bila Velopack membacanya sebagai versi itu; bila tidak, dibiarkan hanya
+  bila ukuran dan sidiknya cocok dengan sumber pembaruan (SHA-256, atau SHA-1 bila SHA-256 tidak ada; berkasnya utuh dan
+  Velopack sedang melaporkan paket lain yang lebih tinggi di folder itu). Selain itu dibuang dan langsung diunduh lagi, log `Update: paket <versi> yang sudah ada di komputer ini tidak terbaca — dibuang, diunduh
+  lagi`. Sidik berkas yang TERBACA sengaja tidak dicocokkan: paket yang dirakit Velopack dari paket delta sah tetapi
+  tidak sama byte demi byte dengan paket penuh di sumber. Paket terbaca yang isinya rusak (blok berisi nol di tengah)
+  tetap ditangkap jalur "pemasangan gagal" di atas.
+- Jejak: baris `HH:mm:ss Update: …` di `logs\agent-YYYYMMDD.log` (alasan belum memasang ditulis tiap kali alasannya
+  berubah, hanya nama berkas exe; galat yang menetap ditulis sekali; galat ditulis sebagai jenis + kode, dan teksnya
+  hanya bila tidak memuat jalur berkas — `UpdateGate.DescribeError`), dan catatan Velopack di
+  `%LOCALAPPDATA%\velopack\velopack_GamaPrintAgent.log`.
+
+**Alamat pembaruan uji** (DA-08 b): variabel lingkungan `GAMA_AGENT_UPDATE_URL` mengalihkan sumber pembaruan dari GitHub
+Releases ke alamat itu (Velopack `SimpleWebSource`: `releases.win.json` + berkas `.nupkg` di alamat yang sama). Diterima
+HANYA bila alamatnya `http`/`https` dengan host persis `localhost`, `127.0.0.1`, atau `[::1]` — pola yang sama dengan
+`GAMA_AGENT_CATALOG_URL`. Diperiksa tiga lapis (`UpdateGate.ResolveUpdateUrlOverride`): teks mentahnya (tanpa `@`, tanpa
+`\`, hanya huruf ASCII, berawalan skema + host persis), hasil pengurai alamat, dan bentuk baku yang diserahkan ke
+Velopack. Bentuk lain dari alamat yang sama (`127.1`, `2130706433`, `[0:0:0:0:0:0:0:1]`, `localhost.`) ditolak. Nilai
+yang ditolak diabaikan (sumber tetap GitHub Releases) dan dicatat di log tanpa menulis nilainya.
+Dibaca sekali saat agen menyala. Cara pakai di mesin uji: sajikan isi folder paket uji (§CI) dengan server berkas statis
+di komputer itu sendiri, isi variabelnya, lalu nyalakan ulang agen. Komputer toko tidak bisa diarahkan ke server lain
+lewat variabel ini.
+
 ## CI
 
-`.github/workflows/ci.yml` (windows-latest, tiap push/PR): grep larangan uninstall driver (aturan mutlak 2) → `dotnet build`
-Release → `ci/smoke.ps1`: jalankan exe sebagai proses latar, tunggu `:9111`, periksa bentuk `/health` (versi = `<Version>`),
+`.github/workflows/ci.yml` (windows-latest, tiap push/PR): grep larangan uninstall driver (aturan mutlak 2) dan satu pintu
+pasang pembaruan → `dotnet build` Release → `ci/SchemaGateTests` (.NET 8) → `ci/UpdateGateNet48Tests` (syarat pasang
+pembaruan di .NET Framework 4.8, runtime agen) → `ci/smoke.ps1`: jalankan exe sebagai proses latar, tunggu `:9111`, periksa bentuk `/health` (versi = `<Version>`),
 `/printers`, `/setup/status`, `/print/test`, katalog uji (sah/diubah/rusak), lalu putar 17 fixture ke `POST /print` dengan
 `printers.json` yang memetakan semua peran ke printer virtual "Generic / Text Only" berport berkas (tanpa dialog); 1.2.0
 menambah: `waiting_printer`/`WAITING_CABLE` + `/setup/cancel` (resep uji `TEST-LABEL`), auto-map dua tahap conflict/applied
-(`TEST-EXISTING` = antrean printer virtual), label QR tanpa QRLABEL → `warning`. **Merah = tidak boleh dirilis.**
+(`TEST-EXISTING` = antrean printer virtual), label QR tanpa QRLABEL → `warning`; 1.6.0 menambah (DA-45): salinan di
+`%APPDATA%` harus BERUBAH tiap pemetaan disimpan — langkah 15: simpan tanpa REPORT → salinan kehilangan REPORT, auto-map →
+REPORT ada lagi di salinan; langkah 17: simpan tanpa QRLABEL → salinan kehilangan QRLABEL, simpan empat peran → ada lagi
+(salinan sudah memuat keempat peran sejak agen menyala, jadi "ada" saja bukan bukti) — lalu agen dimatikan,
+`printers.json` dihapus, agen dinyalakan lagi → keempat peran pulih dan log memuat baris `Config: … dipulihkan dari
+salinan`. Itu meniru folder data yang dikosongkan, bukan `Setup.exe` sungguhan (bukti mesin uji: `docs/RELEASE.md`).
+**Merah = tidak boleh dirilis.**
+
+**Paket uji tanpa rilis** (job `test-package`, DA-09 papan `board-desktop-app`): tiap PR dari cabang repo ini menjalankan
+`ci/test-package.ps1`, yang memanggil `pack.ps1` yang sama dengan alur rilis dan menyimpan hasilnya sebagai **berkas
+hasil run** — bukan rilis, pre-release, atau tag (job itu tidak punya izin menulis ke repo). Tiga paket dari cabang yang
+sama. Isi programnya sama (kode cabang; `/health` melaporkan `<Version>` vbproj); yang berbeda **versi paket**, yaitu yang
+dibandingkan Velopack. `N` = nomor run CI.
+
+| Berkas hasil run | Versi paket | Kegunaan |
+|---|---|---|
+| `test-package-X.Y.Z-test.N.1` (`Releases\`) | `X.Y.Z-test.N.1` | pasang baru (`Setup.exe`), atau paket penuh `.nupkg` untuk ditaruh di `packages\` agen lama |
+| `test-package-next-X.Y.Z-test.N.2` (`Releases-next\`) | `X.Y.Z-test.N.2` | sumber pembaruan uji lewat `GAMA_AGENT_UPDATE_URL`: "dari versi baru ke versi berikutnya" tanpa promosi |
+| `test-package-github-path-0.0.1-test.N.0` (`Releases-github-path\`) | `0.0.1-test.N.0` | jalur yang dipakai toko, tanpa rilis apa pun: dipasang TANPA variabel, agen berkode baru memeriksa GitHub Releases, mengunduh rilis penuh terbaru, dan memasangnya lewat pintu pasang baru. Sesudahnya komputer itu berisi rilis resmi terbaru |
+
+Versi paket uji berakhiran pra-rilis dengan sengaja: menurut aturan SemVer `X.Y.Z-test.N.M` lebih **rendah** dari `X.Y.Z`,
+jadi komputer yang pernah dipasangi paket uji tidak tertahan di kode cabang — rilis `X.Y.Z` sungguhan menggantikannya
+dengan sendirinya — dan paket dari run yang lebih baru lebih tinggi dari paket run sebelumnya. Karena isi programnya
+sama, `/health` tidak membedakan ketiganya; bukti bahwa pembaruan terpasang dibaca dari `velopack_GamaPrintAgent.log`
+dan log agen.
+
+Ambil dengan `gh run download <id-run> -n <nama berkas hasil run>`, **hanya dari run milik cabang repo ini** (job ini
+tidak berjalan untuk PR dari fork; installer dari run lain bukan installer resmi). Versi persis: Actions → **ci** → Run
+workflow dengan `test_version=X.Y.Z` (satu paket, versi assembly dicap), atau di Windows
+`.\ci\test-package.ps1 -Version X.Y.Z`. Versi polos seperti itu TIDAK tergantikan oleh rilis bernomor sama: komputer
+yang memasangnya wajib dikembalikan ke simpanan bersih sebelum dipakai membuktikan rilis. Paket uji tidak pernah diunggah
+sebagai rilis: versi percobaan tidak tercatat di jurnal rilis.
 
 ## Rilis (pemilik memutuskan; sejak 1.3.0 dibangun otomatis)
 
@@ -194,12 +345,14 @@ dan membuat GitHub **pre-release** berisi seluruh `Releases\`. Paket penuh saja 
 berlaku sebagai cadangan.
 
 1. Naikkan `<Version>` di `src/SpikeTransport/SpikeTransport.vbproj`; CI hijau; ceklis `docs/RELEASE.md`.
-2. `dotnet tool install -g vpk --version 1.2.0` (sekali), lalu dari root repo: `.\pack.ps1 -Version X.Y.Z` → folder `Releases\`
+2. `.\ci\install-vpk.ps1` (sekali; memasang CLI `vpk` pada versi paket NuGet Velopack di vbproj — satu tempat versi, dipakai
+   juga oleh workflow release dan ci), lalu dari root repo: `.\pack.ps1 -Version X.Y.Z` → folder `Releases\`
    (`GamaPrintAgent-win-Setup.exe`, paket `.nupkg`, `RELEASES`, `releases.win.json`, `assets.win.json`; `publish/` dan
    `Releases/` gitignored).
 3. GitHub Release `vX.Y.Z` sebagai **PRE-RELEASE** dengan semua aset → PC uji pemilik → pilot Vin Jaya (PR-13) → promosi =
    hapus centang pre-release (bit identik, tanpa rebuild). Web menaut `releases/latest/download/GamaPrintAgent-win-Setup.exe`;
-   agent memperbarui diri dari `releases/latest` (Velopack, `GithubSource`) tiap 6 jam dan memasangnya saat menganggur.
+   agent mengunduh pembaruan dari `releases/latest` (Velopack, `GithubSource`) tiap 6 jam dan memasangnya saat aman
+   (§Pembaruan diri).
 4. Catat di `docs/release-journal.md` (siapa, kapan, versi, commit, isi, hasil pilot, promosi).
 
 Installer belum bertanda tangan penerbit (SmartScreen "Unknown publisher" — T-5 papan printer): toko dipandu bergambar
