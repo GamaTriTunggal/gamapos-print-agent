@@ -258,6 +258,29 @@ mengunduh dan memasang dipisah:
   itu (memasang saat menyala), dan komputer yang sudah memasang. Yang dibuang hanya berkas paketnya: `Update.exe` di
   folder pemasangan sudah ditimpa dengan milik rilis itu saat paket terunduh dan tidak dikembalikan (tidak berdampak
   selama versi Velopack sama). Obat yang pasti tetap rilis bernomor lebih tinggi (`docs/RELEASE.md`).
+- **Unduhan yang berhenti di tengah** (P-1209 register `gamapos-go-2`). Velopack 1.2.0 membaca isi paket tanpa batas
+  waktu; sambungan yang putus diam-diam menahan unduhan dan kunci folder `packages` sampai agen dimatikan. Agen memberi
+  Velopack pengunduhnya sendiri (`StallAwareDownloader`, turunan pengunduh Velopack; hanya cara isi berkas dibaca yang
+  diganti): **lima menit tanpa satu byte pun** mengakhiri percobaan unduh itu. Velopack lalu mencoba sekali lagi
+  (perilaku bawaannya untuk galat apa pun: alamat yang sama berhuruf kecil); bila itu juga berhenti atau gagal, log
+  menulis `Update: unduhan <versi> berhenti: tidak ada data dari sumber pembaruan selama 5 menit (N byte diterima) —
+  dicoba lagi pada pemeriksaan berikutnya`, kunci folder `packages` lepas, dan pemeriksaan berikutnya (6 jam, atau saat
+  agen dinyalakan) mengunduh dari awal. Baris itu jadi muncul sekitar lima menit sesudah data terakhir bila percobaan
+  kedua langsung gagal (alamat berhuruf kecil tidak dikenal sumber, jaringan mati), dan sekitar sepuluh menit bila
+  percobaan kedua juga berhenti. Yang dihitung jeda tanpa data, bukan lama unduhan: sambungan lambat yang masih mengalir tidak pernah
+  diputus (`DownloadGuard.CopyWithStallGuardAsync`). Cetak tidak tersentuh: semua ini berjalan di luar jalur cetak.
+  Kedua sumber pembaruan di `Updater.ResolveSource` wajib diberi pengunduh ini (dijaga langkah CI "Pengunduh ber-batas
+  jeda"); batas lima menitnya dikunci uji.
+- **Berkas paket yang tidak terbaca** (P-1208). Velopack melewati unduhan bila berkas paket bernama sama sudah ada di
+  `packages\`, tanpa memeriksa isinya, dan tidak melaporkan berkas yang tidak bisa dibuka. Berkas yang rusak karena
+  listrik padam sesaat sesudah unduhan selesai (0 byte, terpotong, atau ujungnya berisi nol) dulu membuat versi itu
+  tidak pernah terpasang. Sekarang, sebelum mengunduh, berkas versi yang ditawarkan yang sudah ada diperiksa
+  (`DownloadGuard.ExistingPackageUsable`): dipakai bila Velopack membacanya sebagai versi itu; bila tidak, dibiarkan hanya
+  bila ukuran dan sidiknya cocok dengan sumber pembaruan (SHA-256, atau SHA-1 bila SHA-256 tidak ada; berkasnya utuh dan
+  Velopack sedang melaporkan paket lain yang lebih tinggi di folder itu). Selain itu dibuang dan langsung diunduh lagi, log `Update: paket <versi> yang sudah ada di komputer ini tidak terbaca — dibuang, diunduh
+  lagi`. Sidik berkas yang TERBACA sengaja tidak dicocokkan: paket yang dirakit Velopack dari paket delta sah tetapi
+  tidak sama byte demi byte dengan paket penuh di sumber. Paket terbaca yang isinya rusak (blok berisi nol di tengah)
+  tetap ditangkap jalur "pemasangan gagal" di atas.
 - Jejak: baris `HH:mm:ss Update: …` di `logs\agent-YYYYMMDD.log` (alasan belum memasang ditulis tiap kali alasannya
   berubah, hanya nama berkas exe; galat yang menetap ditulis sekali; galat ditulis sebagai jenis + kode, dan teksnya
   hanya bila tidak memuat jalur berkas — `UpdateGate.DescribeError`), dan catatan Velopack di

@@ -48,6 +48,19 @@ jobs:
           $off = @(Select-String -Path src/SpikeTransport/Program.vb -Pattern 'SetAutoApplyOnStartup\(False\)' |
                    Where-Object { $_.Line.TrimStart() -notmatch "^'" })
           if ($off.Count -ne 1) { throw "SetAutoApplyOnStartup(False) harus ada tepat sekali di Program.vb" }
+      # P-1209: toko hanya memakai sumber GitHub; sumber uji memakai SimpleWebSource. Keduanya harus diberi pengunduh
+      # yang mengakhiri unduhan macet. Bukti mesin uji hanya menjangkau sumber uji, jadi sumber GitHub dijaga di sini.
+      - name: Pengunduh ber-batas jeda terpasang di kedua sumber pembaruan (P-1209)
+        shell: pwsh
+        run: |
+          $sources = Get-ChildItem src -Recurse -Filter *.vb | Where-Object { $_.FullName -notmatch '[\\/](bin|obj)[\\/]' }
+          $made = @($sources | Select-String -Pattern 'New\s+(GithubSource|SimpleWebSource)\s*\(' | Where-Object { $_.Line.TrimStart() -notmatch "^'" })
+          # Pengunduh harus berada DI DALAM kurung pembuat sumber itu sendiri: di antara keduanya tidak boleh ada
+          # kurung tutup atau tanda petik (argumen yang dikomentari di tempat tidak lolos).
+          $guarded = @($made | Where-Object { $_.Line -match 'New\s+(GithubSource|SimpleWebSource)\s*\([^'')]*,\s*New\s+StallAwareDownloader\s*\(\s*\)\s*\)\s*$' })
+          $made | ForEach-Object { Write-Host $_ }
+          if ($made.Count -ne 2 -or $guarded.Count -ne 2) { throw "tiap sumber pembaruan (GithubSource, SimpleWebSource) harus dibuat dengan New StallAwareDownloader() sebagai pengunduhnya" }
+          if (@($made | Where-Object { $_.Line -match 'GithubSource' }).Count -ne 1 -or @($made | Where-Object { $_.Line -match 'SimpleWebSource' }).Count -ne 1) { throw "harus ada tepat satu GithubSource dan satu SimpleWebSource" }
       # Versi Velopack di vbproj menentukan pustaka di dalam agen DAN alat pembuat paket (ci/install-vpk.ps1):
       # menaikkannya mengganti Setup.exe dan Update.exe di semua toko. Karena itu harus cocok dengan versi yang
       # dicatat disetujui di jurnal rilis; menaikkannya = ubah vbproj dan baris jurnal itu, dengan alasannya.
@@ -60,6 +73,11 @@ jobs:
           $recorded = $approved[0].Matches[0].Groups[1].Value
           if ($recorded -ne $wanted) { throw "Velopack di vbproj ($wanted) belum disetujui di jurnal rilis ($recorded): catat keputusannya di docs/release-journal.md bagian Catatan gerbang" }
           Write-Host "Velopack $wanted = versi yang disetujui di jurnal rilis."
+          # Proyek uji yang memakai pengunduh agen (P-1209) harus diuji dengan Velopack yang sama.
+          foreach ($proj in 'ci/SchemaGateTests/SchemaGateTests.vbproj', 'ci/UpdateGateNet48Tests/UpdateGateNet48Tests.vbproj') {
+            $m = @(Select-String -Path $proj -Pattern '<PackageReference Include="Velopack" Version="([^"]+)"')
+            if ($m.Count -ne 1 -or $m[0].Matches[0].Groups[1].Value -ne $wanted) { throw "$proj harus merujuk Velopack $wanted (sama dengan vbproj agen)" }
+          }
       - name: Build (Release, net48)
         run: dotnet build src/SpikeTransport/SpikeTransport.vbproj -c Release --nologo
       - name: Gerbang schema v1/v2 tanpa printer

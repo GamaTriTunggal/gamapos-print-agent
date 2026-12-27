@@ -28,6 +28,15 @@
 '   - CheckForUpdatesAsync mengembalikan Nothing bila versi tertinggi di sumber TIDAK di atas versi
 '     terpasang, tanpa melihat folder `packages`. Paket terunduh yang rilisnya sudah ditarik tetap
 '     dilaporkan UpdatePendingRestart; membuangnya adalah pekerjaan agen (DiscardPendingNotOffered).
+'   - DownloadUpdatesAsync langsung kembali bila berkas paket bernama sama SUDAH ADA di `packages`, tanpa
+'     memeriksa isinya; UpdatePendingRestart melewati berkas yang tidak bisa dibuka. Berkas yang rusak
+'     (listrik padam sesaat sesudah unduhan selesai) karena itu diperiksa dan dibuang agen sebelum unduhan
+'     (P-1208, DiscardUnusableExistingPackage).
+'   - Paket yang dirakit dari paket delta (Update.exe patch) tidak sama byte demi byte dengan paket penuh di
+'     sumber, dan Velopack tidak mencocokkan sidiknya. Karena itu berkas yang terbaca tidak dicocokkan sidiknya.
+'   - Isi paket dibaca tanpa batas waktu; sambungan yang putus diam-diam menahan unduhan dan kunci folder
+'     `packages` sampai agen dimatikan. Agen memberi Velopack pengunduh yang mengakhiri unduhan sesudah
+'     lima menit tanpa data (P-1209, StallAwareDownloader).
 
 Option Strict On
 Option Explicit On
@@ -72,6 +81,7 @@ Module Updater
     Private _lastApplyError As String = ""
     Private _lastApplyAnnouncement As String = ""
     Private _lastSkippedDownload As String = ""
+    Private _lastShadowedDownload As String = ""
     Private _lastScanOk As Boolean = True
 
     ' Versi yang dititipkan proses sebelumnya lewat baris perintah saat ia menyerahkan pemasangan ke
@@ -155,12 +165,12 @@ Module Updater
         Select Case ResolveUpdateUrlOverride(Environment.GetEnvironmentVariable(UpdateUrlVariable), url)
             Case UpdateUrlOverride.Accepted
                 WriteLog("sumber pembaruan UJI " & url & " (" & UpdateUrlVariable & ") — bukan GitHub Releases")
-                Return New SimpleWebSource(url)
+                Return New SimpleWebSource(url, New StallAwareDownloader())
             Case UpdateUrlOverride.Rejected
                 ' Nilainya sengaja tidak ditulis ke log.
                 WriteLog(UpdateUrlVariable & " DIABAIKAN — hanya http/https ke localhost, 127.0.0.1, atau [::1]. Memakai GitHub Releases.")
         End Select
-        Return New GithubSource(RepoUrl, Nothing, False)
+        Return New GithubSource(RepoUrl, Nothing, False, New StallAwareDownloader())
     End Function
 
     ' Periksa sumber pembaruan. Ada versi baru → UNDUH saja; pemasangannya menunggu
@@ -168,6 +178,7 @@ Module Updater
     Public Async Function CheckAndStageAsync() As Task(Of String)
         If _downloading Then Return Nothing
         _downloading = True
+        Dim offered As String = ""
         Try
             Dim mgr As UpdateManager = Manager()
             If mgr Is Nothing Then
@@ -192,7 +203,7 @@ Module Updater
 
             ' Versi yang pemasangannya gagal di proses ini tidak diunduh lagi: Velopack mungkin sudah
             ' menghapus paketnya, dan unduhan ulang hanya berujung pada percobaan pasang yang sama.
-            Dim offered As String = OfferedVersionText(info)
+            offered = OfferedVersionText(info)
             If Not ShouldDownloadOffered(offered, _failedApplyVersion) Then
                 _pendingVersion = PendingVersionText(mgr.UpdatePendingRestart)
                 ' Tidak ada teks jendela Status untuk keadaan ini; yang paling dekat: "dicoba lagi otomatis".
@@ -207,18 +218,102 @@ Module Updater
             Dim before As String = _pendingVersion
             ' Bila versi yang ditawarkan berbeda dari paket yang sudah terunduh, Velopack mengunduh yang
             ' ditawarkan dan membuang paket lain dari folder `packages` (CleanPackagesExcept).
+            ' P-1208: berkas paket versi ini yang sudah ada tetapi rusak dibuang dulu; kalau tidak,
+            ' Velopack melewati unduhan dan versi ini tidak pernah terpasang.
+            Await DiscardUnusableExistingPackage(mgr, info, offered)
             Await mgr.DownloadUpdatesAsync(info)
             ' DA-04 (a): TIDAK ada panggilan pasang di sini. Pemasangan hanya lewat TryApplyWhenSafe.
             _pendingVersion = PendingVersionText(mgr.UpdatePendingRestart)
+            If offered <> "" AndAlso Not IsReadableAsOffered(_pendingVersion, offered) Then
+                ' Unduhan kembali tanpa galat tetapi Velopack tidak melaporkan paket versi itu. Berkasnya
+                ' diperiksa dengan aturan yang sama (P-1208): tidak terbukti utuh = dibuang supaya pemeriksaan
+                ' berikutnya mengunduh lagi; utuh (Velopack sedang melaporkan paket lain) = dibiarkan.
+                Await DiscardUnreadableDownload(info, offered)
+                _state = UpdateState.CheckFailed
+                Return Nothing
+            End If
             If _pendingVersion = "" OrElse _pendingVersion = before Then Return Nothing
             WriteLog(_pendingVersion & " terunduh — menunggu saat aman untuk dipasang")
             Return "Update " & _pendingVersion & " siap — dipasang saat agent menganggur."
+        Catch ex As DownloadStalledException
+            ' P-1209: sambungan berhenti mengirim. Unduhan sudah diakhiri dan kunci folder `packages` lepas;
+            ' pemeriksaan berikutnya mengunduh dari awal.
+            WriteLog("unduhan " & If(offered = "", "paket", offered) & " berhenti: " & ex.Message & " (" &
+                     ex.BytesReceived.ToString() & " byte diterima) — dicoba lagi pada pemeriksaan berikutnya")
+            _state = UpdateState.CheckFailed
+            Return Nothing
         Catch ex As Exception
             WriteLog("pemeriksaan gagal: " & ErrorText(ex))
             _state = UpdateState.CheckFailed
             Return Nothing
         Finally
             _downloading = False
+        End Try
+    End Function
+
+    ' Jalur berkas paket satu rilis di folder `packages`, atau "" bila namanya bukan nama berkas .nupkg polos
+    ' (aturan yang sama dengan TryDeletePackage). `plainName` diisi nama berkasnya untuk log.
+    Private Function LocalPackagePath(asset As VelopackAsset, ByRef plainName As String) As String
+        plainName = ""
+        If asset Is Nothing Then Return ""
+        Dim folder As String = VelopackLocator.Current.PackagesDir
+        Dim name As String = If(asset.FileName, "")
+        If String.IsNullOrEmpty(folder) OrElse name = "" OrElse name <> Path.GetFileName(name) OrElse
+           name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 OrElse
+           Not name.EndsWith(".nupkg", StringComparison.OrdinalIgnoreCase) Then Return ""
+        plainName = name
+        Return Path.Combine(folder, name)
+    End Function
+
+    ' P-1208. Berkas paket versi yang ditawarkan SUDAH ADA di `packages` tetapi Velopack tidak membacanya
+    ' sebagai versi itu, dan ukuran atau sidiknya tidak cocok dengan sumber pembaruan
+    ' (DownloadGuard.ExistingPackageUsable) = dibuang, lalu unduhan yang menyusul benar-benar mengunduh.
+    ' Berkas yang tidak bisa diperiksa atau dibuang dibiarkan dan dicatat.
+    Private Async Function DiscardUnusableExistingPackage(mgr As UpdateManager, info As UpdateInfo, offered As String) As Task
+        Dim plainName As String = ""
+        Try
+            Dim asset As VelopackAsset = info.TargetFullRelease
+            Dim filePath As String = LocalPackagePath(asset, plainName)
+            If filePath = "" OrElse Not File.Exists(filePath) Then Return
+            ' JANGAN diganti False: paket yang dirakit dari paket delta sah tetapi sidiknya tidak sama dengan
+            ' sumber, dan akan dibuang di tiap pemeriksaan. Aturannya dikunci uji (DownloadGuardTests); baris
+            ' penyambung ini tidak terjangkau uji karena Updater.vb tidak ikut proyek uji.
+            Dim readable As Boolean = IsReadableAsOffered(PendingVersionText(mgr.UpdatePendingRestart), offered)
+            ' Sidik hanya dihitung bila Velopack tidak membaca berkas itu (bukan tiap pemeriksaan 6 jam).
+            Dim digests As FileDigests = Nothing
+            If Not readable Then digests = Await Task.Run(Function() ReadFileDigests(filePath))
+            If ExistingPackageUsable(readable, digests, asset.Size, asset.SHA256, asset.SHA1) Then Return
+            File.Delete(filePath)
+            WriteLog("paket " & offered & " yang sudah ada di komputer ini tidak terbaca — dibuang, diunduh lagi")
+        Catch ex As Exception
+            WriteLog("paket " & offered & " yang sudah ada tidak bisa diperiksa: " & ErrorText(ex) & If(plainName = "", "", " (" & plainName & ")"))
+        End Try
+    End Function
+
+    ' P-1208. Unduhan selesai tanpa galat tetapi Velopack tidak melaporkan paket versi itu. Berkas yang
+    ' ukuran dan sidiknya cocok dengan sumber dibiarkan: ia utuh, dan Velopack sedang melaporkan paket lain
+    ' yang lebih tinggi di folder yang sama (ditulis sekali per versi). Selain itu berkasnya dibuang.
+    Private Async Function DiscardUnreadableDownload(info As UpdateInfo, offered As String) As Task
+        Dim plainName As String = ""
+        Try
+            Dim asset As VelopackAsset = info.TargetFullRelease
+            Dim filePath As String = LocalPackagePath(asset, plainName)
+            If filePath <> "" AndAlso File.Exists(filePath) Then
+                Dim digests As FileDigests = Await Task.Run(Function() ReadFileDigests(filePath))
+                If ExistingPackageUsable(False, digests, asset.Size, asset.SHA256, asset.SHA1) Then
+                    Dim note As String = offered & "/" & _pendingVersion
+                    If note <> _lastShadowedDownload Then
+                        _lastShadowedDownload = note
+                        WriteLog("paket " & offered & " utuh, tetapi paket terunduh lain" & If(_pendingVersion = "", "", " (" & _pendingVersion & ")") &
+                                 " yang dilaporkan menunggu — dibiarkan")
+                    End If
+                    Return
+                End If
+                File.Delete(filePath)
+            End If
+            WriteLog("paket " & offered & " selesai diunduh tetapi tidak terbaca — berkasnya dibuang, diunduh lagi pada pemeriksaan berikutnya")
+        Catch ex As Exception
+            WriteLog("paket " & offered & " tidak terbaca dan tidak bisa dibuang: " & ErrorText(ex) & If(plainName = "", "", " (" & plainName & ")"))
         End Try
     End Function
 

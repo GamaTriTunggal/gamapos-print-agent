@@ -15,8 +15,13 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <!-- Uji pengunduh paket pembaruan (P-1209) di runtime agen: versi = Velopack di vbproj agen (dijaga langkah CI versi Velopack). -->
+    <PackageReference Include="Velopack" Version="1.2.0" />
     <Compile Include="../SchemaGateTests/UpdateGateTests.vb" Link="UpdateGateTests.vb" />
     <Compile Include="../../src/SpikeTransport/UpdateGate.vb" Link="UpdateGate.vb" />
     <Compile Include="../../src/SpikeTransport/InstallFolderProcesses.vb" Link="InstallFolderProcesses.vb" />
+    <Compile Include="../SchemaGateTests/DownloadGuardTests.vb" Link="DownloadGuardTests.vb" />
+    <Compile Include="../../src/SpikeTransport/DownloadGuard.vb" Link="DownloadGuard.vb" />
+    <Compile Include="../../src/SpikeTransport/StallAwareDownloader.vb" Link="StallAwareDownloader.vb" />
   </ItemGroup>
 </Project>

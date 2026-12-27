@@ -8,6 +8,8 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+    <!-- Hanya untuk uji pengunduh paket pembaruan (P-1209): versi = Velopack di vbproj agen (dijaga langkah CI versi Velopack). -->
+    <PackageReference Include="Velopack" Version="1.2.0" />
     <Compile Include="../V2PhysicalProbe/V2StagingBridge.vb" Link="V2StagingBridge.vb" />
     <Compile Include="../../src/SpikeTransport/SchemaGate.vb" Link="SchemaGate.vb" />
     <Compile Include="../../src/SpikeTransport/PrintCapabilities.vb" Link="PrintCapabilities.vb" />
@@ -29,5 +31,7 @@
     <Compile Include="../../src/SpikeTransport/UpdateGate.vb" Link="UpdateGate.vb" />
     <Compile Include="../../src/SpikeTransport/InstallFolderProcesses.vb" Link="InstallFolderProcesses.vb" />
     <Compile Include="../../src/SpikeTransport/ConfigBackup.vb" Link="ConfigBackup.vb" />
+    <Compile Include="../../src/SpikeTransport/DownloadGuard.vb" Link="DownloadGuard.vb" />
+    <Compile Include="../../src/SpikeTransport/StallAwareDownloader.vb" Link="StallAwareDownloader.vb" />
   </ItemGroup>
 </Project>

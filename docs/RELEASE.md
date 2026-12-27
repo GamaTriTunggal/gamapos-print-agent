@@ -39,6 +39,15 @@ pembaruan.
   `velopack_GamaPrintAgent.log`.
 - **Pemasangan yang tidak bisa dimulai** (`Update.exe` tidak ada, tidak bisa dijalankan): agen tetap hidup, mencatatnya
   sekali, dan mencoba lagi tiap menit tanpa mengganggu kasir.
+- **Unduhan yang berhenti di tengah** (P-1209): lima menit tanpa data mengakhiri percobaan unduh; Velopack mencoba
+  sekali lagi dengan alamat berhuruf kecil, dan bila itu gagal atau juga berhenti, baris log `unduhan … berhenti`
+  ditulis (sekitar lima menit sesudah data terakhir bila percobaan kedua langsung gagal, sekitar sepuluh bila ia juga
+  berhenti) dan unduhan diulang dari awal pada pemeriksaan berikutnya (6 jam, atau saat agen dinyalakan). Unduhan tidak
+  dilanjutkan dari tengah. Sambungan yang putus sebelum kepala jawaban diterima dibatasi Velopack sendiri (30 menit).
+- **Berkas paket yang tidak terbaca** (P-1208): berkas versi yang ditawarkan yang sudah ada di `packages\` tetapi tidak
+  terbaca Velopack (0 byte, terpotong, ujungnya berisi nol) dibuang dan diunduh lagi saat itu juga. Paket yang terbaca
+  tetapi isinya rusak di tengah tidak dikenali di sini; ia gagal saat dipasang dan ditangani butir "Pemasangan yang
+  gagal" di atas.
 - **Tidur.** Waktu komputer tidur tidak dihitung menganggur; waktu menyala sebelum dan sesudah tidur dijumlahkan. Tidur
   yang lebih pendek dari 3 menit tidak dikenali dan terhitung menganggur.
 
@@ -76,8 +85,8 @@ pembaruan.
 - Salinan bertahan lintas uninstall (folder yang sama dengan `device-id`): pasang lagi sesudah uninstall = pemetaan lama
   hidup lagi. Mengosongkan pemetaan dengan sengaja = menyimpan semua peran kosong (`POST /printers/config`), bukan
   menghapus `printers.json`.
-- `CLAUDE.md` repo ini (bagian "Jalur data yang tidak boleh berpindah") belum memuat berkas salinan ini — menunggu izin
-  pemilik.
+- `CLAUDE.md` repo ini (bagian "Jalur data yang tidak boleh berpindah") memuat berkas salinan ini sejak 27 Des 2026
+  (izin pemilik).
 
 ## Sebelum `pack.ps1`
 
@@ -113,7 +122,7 @@ pembaruan.
 - [ ] GitHub Release `vX` dibuat sebagai **PRE-RELEASE** (pilot) — seluruh aset `Releases\` (workflow release membuatnya otomatis).
 - [ ] PC uji pemilik memasang `Setup.exe` pre-release; `/health` melaporkan versi baru.
 - [ ] **Bukti mesin uji untuk rilis yang menyentuh jalur pembaruan** (`Updater.vb`, `UpdateGate.vb`,
-      `InstallFolderProcesses.vb`, bagian Velopack di `Program.Main`, timer pasang di `Tray.vb`, atau versi Velopack). CI
+      `DownloadGuard.vb`, `StallAwareDownloader.vb`, `InstallFolderProcesses.vb`, bagian Velopack di `Program.Main`, timer pasang di `Tray.vb`, atau versi Velopack). CI
       hanya menguji fungsi murni dan exe dari folder build, tempat Velopack melaporkan "tidak terpasang"; jalur pasang
       pada agen TERPASANG tidak pernah berjalan di CI. Sebelum promosi, dari agen versi ini yang dipasang lewat
       `Setup.exe` (bukan dijalankan dari folder build), dilampirkan log agen dan `velopack_GamaPrintAgent.log`:
@@ -143,6 +152,24 @@ pembaruan.
         dihitung; lama menganggur kini M menit` dengan M = menit menyala sebelum tidur (bukan 0, bukan N); tidak ada
         `memasang` pada detak itu; dan `memasang … (Periodic)` muncul ±4 menit sesudah bangun (menit menyala sebelum dan
         sesudah tidur berjumlah 10), bukan 10 menit sesudah bangun.
+      - berkas paket yang tidak terbaca (P-1208), tiga rupa, masing-masing: sesudah baris `terunduh` agen dimatikan,
+        berkas `.nupkg` di `packages\` dirusak, lalu agen dinyalakan: (a) dijadikan 0 byte; (b) dipotong separuh;
+        (c) ukuran tetap, separuh akhir diisi nol. Yang harus terlihat ±15 detik sesudah agen menyala: `Update: paket
+        <versi> yang sudah ada di komputer ini tidak terbaca — dibuang, diunduh lagi`, lalu `<versi> terunduh —
+        menunggu saat aman untuk dipasang`; berkas di `packages\` kembali berukuran penuh; paket itu lalu terpasang
+        (sesudah menganggur 10 menit, atau saat agen dinyalakan lagi). Pembanding (d), berkas utuh: sesudah baris
+        `terunduh`, agen dimatikan dan dinyalakan lagi dengan program kedua dari folder `current` hidup (pemasangan
+        saat menyala tertahan): 30 detik kemudian TIDAK ada baris `tidak terbaca`, dan jam ubah berkas `.nupkg` sama
+        seperti sebelumnya (paket yang sehat tidak dibuang dan tidak diunduh lagi);
+      - unduhan yang berhenti (P-1209): sumber uji `GAMA_AGENT_UPDATE_URL` menyajikan sebagian paket lalu diam, juga
+        pada permintaan kedua (Velopack mencoba sekali lagi dengan alamat berhuruf kecil). Yang harus terlihat: lima
+        menit sesudah permintaan KEDUA diam (±sepuluh menit sesudah yang pertama; jamnya dari catatan sumber uji),
+        `Update: unduhan <versi> berhenti: tidak ada data dari sumber pembaruan selama 5 menit (N byte diterima) —
+        dicoba lagi pada pemeriksaan berikutnya`; nota yang dikirim ke `POST /print` sebelum, tepat saat, dan sesudah
+        kedua batas lima menit itu tercetak; sesudah baris itu `packages\.velopack_lock` bisa dibuka sendirian
+        (kunci lepas); sesudah agen dinyalakan lagi dengan sumber uji yang utuh, paket terunduh dan terpasang;
+      - unduhan lambat yang mengalir (P-1209): sumber uji mencicil paket dengan jeda di bawah lima menit tetapi lama
+        seluruhnya di atas lima menit: paket terunduh utuh, tanpa baris `berhenti`.
 - [ ] **Bukti mesin uji untuk pemetaan printer yang bertahan** (DA-45; wajib untuk rilis yang menyentuh `ConfigBackup.vb`,
       penulisan `printers.json` di `Printers.vb`, `AppPaths.ConfigPath`/`ConfigBackupPath`, urutan awal `Program.Main`,
       atau versi Velopack). CI hanya meniru folder data yang kehilangan `printers.json` (smoke langkah 17); `Setup.exe`
