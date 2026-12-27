@@ -26,6 +26,24 @@ Obat yang pasti untuk rilis cacat = rilis perbaikan bernomor lebih tinggi. Rilis
 diri versi yang cacat itu bekerja; karena itu butir "bukti mesin uji" di bawah wajib untuk rilis yang menyentuh jalur
 pembaruan.
 
+**Jalan mundur 1.6.0 (disiapkan sebelum 1.6.0 terbit untuk semua toko).** Bukan menarik rilis, melainkan menerbitkan
+1.6.1 yang berisi kode 1.5.1:
+
+- Cabang `rollback-1.6.1-old-code` (commit 9419c42 = main `faca712` + `<Version>` 1.6.1; isi program sama persis dengan
+  v1.5.1). Bukti laptop 27 Des 2026: build Release net48 0 peringatan, `SchemaGateTests` lulus. Format `printers.json`
+  tidak berubah di 1.6.0, jadi kode lama membaca pemetaan yang ada; `printers.backup.json` dibiarkan dan tidak dibaca.
+- Langkah (tiap langkah izin pemilik): `gh workflow run release -f version=1.6.1 --ref rollback-1.6.1-old-code`
+  (workflow `release` selama ini selesai ±1 sampai 2 menit) → periksa 6 aset + SHA-256 → hapus centang pre-release.
+- Yang sampai dan kapan: komputer yang sudah di 1.6.0 mengunduh 1.6.1 dalam ≤ 6 jam dan memasangnya saat aman (agen
+  menganggur 10 menit, atau saat agen dinyalakan) — lewat pembaruan diri milik 1.6.0 sendiri, jadi hanya menolong bila
+  cacatnya bukan di jalur itu. Komputer yang masih di 1.5.1 langsung menerima 1.6.1.
+- Menandai 1.6.0 pre-release lagi boleh dikerjakan bersamaan, tetapi itu hanya menahan komputer yang belum mengunduh.
+  Satu lubang lama yang tercatat (register `gamapos-go-2` P-1217, bukan dari 1.6.0): bila sumber masih menawarkan versi
+  di atas versi terpasang, paket terunduh lain yang LEBIH TINGGI dari tawaran itu tidak dibuang dan bisa terpasang saat
+  agen menganggur. Menerbitkan versi lebih tinggi tidak terkena lubang ini; menarik rilis terkena.
+- Sesudah 1.6.0 terbukti baik di armada, cabang itu dihapus; nomor 1.6.1 tetap bebas dipakai rilis berikutnya selama
+  belum pernah diterbitkan.
+
 ## Hal yang diketahui pada jalur pembaruan (1.6.0)
 
 - **Pemasangan yang gagal.** Bila `Update.exe` menyalakan ulang agen sesudah gagal memasang, agen mengenalinya dari versi
@@ -202,5 +220,8 @@ pembaruan.
 - [ ] Hapus centang pre-release (bit identik, tanpa rebuild).
 - [ ] Jalan mundur ditulis di baris jurnal sesuai kenyataan (lihat "Menarik rilis" di atas): menandai pre-release lagi
       hanya menahan komputer yang belum memasang; sisanya butuh rilis bernomor lebih tinggi atau `Setup.exe` per komputer.
+- [ ] Rilis bernomor lebih tinggi berisi kode rilis sebelumnya sudah SIAP sebelum centang pre-release dihapus: cabangnya
+      ada di GitHub, lulus build + `SchemaGateTests`, dan perintah rilisnya tertulis di jurnal (1.6.0: "Jalan mundur
+      1.6.0" di atas).
 - [ ] Hapus pre-release lama yang menumpuk (feed Velopack membaca 10 rilis terakhir).
 - [ ] Baris jurnal ditutup dengan tanggal promosi.
