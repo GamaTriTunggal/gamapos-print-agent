@@ -38,6 +38,11 @@ Module AppPaths
         Return Path.Combine(DataDir(), "debug.flag")
     End Function
 
+    ' P-1222, saklar ukur versi uji: berkas ini ada → agen tidak memanaskan diri saat menyala.
+    Public Function NoWarmUpFlagPath() As String
+        Return Path.Combine(DataDir(), "nowarm.flag")
+    End Function
+
     ' %APPDATA%\GamaPrintAgent\device-id (PR-12): di LUAR folder instalasi maupun data LOCALAPPDATA —
     ' bertahan lintas uninstall; GUID dibuat sekali, dilaporkan /health (pemantau perangkat K-16.4).
     Public Function DeviceIdPath() As String

@@ -84,6 +84,19 @@ try {
     }
     if (-not $up) { Fail "agent tidak mendengarkan :9111 dalam $TimeoutSec dtk"; throw "down" }
 
+    # 2b) P-1222: agen meminta /health dari dirinya sendiri satu kali begitu menyala dan mencatat lamanya.
+    #     Hanya tulisan sesudah penanda nyala terakhir yang dibaca: baris dari nyala sebelumnya tidak dihitung.
+    $warm = $false; $warmFailed = ""
+    foreach ($i in 1..60) {
+        $warmLog = ""
+        try { $warmLog = (Get-ChildItem (Join-Path $dataDir "logs") -Filter "agent-*.log" -ErrorAction Stop | Sort-Object Name | ForEach-Object { Get-Content $_.FullName -Raw -ErrorAction Stop }) -join "`n" } catch {}
+        $warmLog = ($warmLog -split '=== Gama Print Agent start')[-1]
+        if ($warmLog -match 'Pemanasan: dijawab dalam \d+ md') { $warm = $true; break }
+        if ($warmLog -match 'Pemanasan: (tidak selesai|dimatikan)[^\r\n]*') { $warmFailed = $Matches[0]; break }
+        Start-Sleep -Milliseconds 500
+    }
+    if (-not $warm) { Fail "log agen tanpa baris 'Pemanasan: dijawab dalam N md' dalam 30 dtk $warmFailed" } else { Ok "pemanasan: agen menjawab permintaannya sendiri ($($Matches[0]))" }
+
     # 3) Bentuk /health — field wajib kontrak §A (ok, agentVersion, schemaVersion).
     if ($h.ok -ne $true) { Fail "/health ok != true" } else { Ok "/health ok" }
     if (-not $h.agentVersion) { Fail "/health tanpa agentVersion" } else { Ok "/health agentVersion=$($h.agentVersion)" }

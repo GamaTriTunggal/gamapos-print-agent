@@ -22,6 +22,8 @@ Friend Class TrayContext
         ' Server HTTP sudah dimulai di Program.Main (StartServer sukses). Loop accept di thread BG.
         _serverThread = New Thread(AddressOf Program.RunAcceptLoop) With {.IsBackground = True}
         _serverThread.Start()
+        ' P-1222: satu permintaan ke diri sendiri sesudah putaran penerima berjalan (Program.StartWarmUp).
+        Program.StartWarmUp()
 
         ' Menu tray.
         Dim menu As New ContextMenuStrip()

@@ -195,6 +195,61 @@ Module Program
         Return True
     End Function
 
+    ' P-1222 (papan gamapos-go-2 `board-desktop-app`, butir «versi MATI»): permintaan PERTAMA seumur proses
+    ' memakai bagian program yang belum pernah dijalankan. Di komputer yang memorinya sesak, bila permintaan
+    ' pertama itu baru datang sesudah agen lama diam, jawabannya bisa lebih dari dua menit (diukur 28 Des 2026
+    ' pada 1.5.1 dan 1.6.0); agen yang sudah pernah diminta sekali menjawab dalam hitungan detik. Karena itu
+    ' agen meminta `/health` dari dirinya sendiri SATU kali begitu menyala, di thread latar: pendengar dan ikon
+    ' dekat jam tidak menunggunya. Permintaan lain yang datang selagi permintaan itu dilayani mengantre di
+    ' belakangnya (GET dilayani satu per satu), paling lama selama yang tanpa pemanasan harus dibayarnya sendiri.
+    ' `/health` tidak mencatat aktivitas (MarkActivity), jadi hitungan menganggur pintu pasang tidak berubah.
+    ' Batas waktunya sengaja panjang: di mesin sesak jawaban pertama itu sendiri yang lama, dan menyerah lebih
+    ' cepat hanya meninggalkan pekerjaan yang sama untuk permintaan browser berikutnya. Galat ditelan.
+    ' Saklar ukur (versi uji): berkas `nowarm.flag` di folder data mematikan pemanasan, supaya mesin uji bisa
+    ' membandingkan program yang SAMA dengan dan tanpa pemanasan. Kedua cabang menulis satu baris log.
+    Private Const WarmUpTimeoutMs As Integer = 10 * 60 * 1000
+    Private _warmUpStarted As Integer = 0
+
+    Friend Sub StartWarmUp()
+        If Interlocked.Exchange(_warmUpStarted, 1) <> 0 Then Return
+        Try
+            If File.Exists(AppPaths.NoWarmUpFlagPath()) Then
+                Console.WriteLine($"{DateTime.Now:HH:mm:ss} Pemanasan: dimatikan (nowarm.flag)")
+                Return
+            End If
+            Dim worker As New Thread(AddressOf WarmUpOnce) With {.IsBackground = True, .Name = "warm-up"}
+            worker.Start()
+        Catch
+            ' thread tidak bisa dibuat → agen tetap jalan seperti tanpa pemanasan
+        End Try
+    End Sub
+
+    Private Sub WarmUpOnce()
+        Dim watch As System.Diagnostics.Stopwatch = System.Diagnostics.Stopwatch.StartNew()
+        Try
+            Dim request As HttpWebRequest = CType(WebRequest.Create(Prefix & "health"), HttpWebRequest)
+            request.Method = "GET"
+            request.Proxy = Nothing          ' alamat sendiri: tidak lewat proxy
+            request.KeepAlive = False
+            request.Timeout = WarmUpTimeoutMs
+            request.ReadWriteTimeout = WarmUpTimeoutMs
+            Using response As HttpWebResponse = CType(request.GetResponse(), HttpWebResponse)
+                Using body As Stream = response.GetResponseStream()
+                    Using reader As New StreamReader(body)
+                        reader.ReadToEnd()
+                    End Using
+                End Using
+            End Using
+            Console.WriteLine($"{DateTime.Now:HH:mm:ss} Pemanasan: dijawab dalam {watch.ElapsedMilliseconds} md")
+        Catch ex As Exception
+            ' Jenis galat dan statusnya saja (nama enum): tanpa pesan, tanpa isi permintaan.
+            Dim status As String = ""
+            Dim webError As WebException = TryCast(ex, WebException)
+            If webError IsNot Nothing Then status = " " & webError.Status.ToString()
+            Console.WriteLine($"{DateTime.Now:HH:mm:ss} Pemanasan: tidak selesai sesudah {watch.ElapsedMilliseconds} md: {ex.GetType().Name}{status}")
+        End Try
+    End Sub
+
     ' Loop accept request — dijalankan TrayContext di thread background.
     Friend Sub RunAcceptLoop()
         While _listener IsNot Nothing AndAlso _listener.IsListening
