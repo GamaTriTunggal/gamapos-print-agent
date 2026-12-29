@@ -91,7 +91,7 @@ Module Program
             End If
         Next
         Dim fixtures As String() = IO.Directory.GetFiles(args(0), "*.sample.json")
-        If fixtures.Length < 17 Then Throw New InvalidOperationException("Fixture v1 kurang dari 17.")
+        If fixtures.Length < 18 Then Throw New InvalidOperationException("Fixture v1 kurang dari 18.")
         For Each fixture As String In fixtures
             Dim actual As String = CheckPrintSchema(IO.File.ReadAllText(fixture), 1)
             If actual <> "OK" Then Throw New InvalidOperationException(fixture & ": " & actual)
@@ -112,6 +112,7 @@ Module Program
         UpdateGateTests.Run()
         ConfigBackupTests.Run()
         DownloadGuardTests.Run()
+        QrLabelFormatTests.Run(args(0))
         If args.Length >= 2 Then CheckGoReceivableV2(args(1))
         If args.Length >= 3 Then CheckGoSaleV2(args(2))
         If args.Length = 4 Then CheckGoReturnV2(args(3))

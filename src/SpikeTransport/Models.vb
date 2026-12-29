@@ -3,6 +3,7 @@
 Option Strict On
 Option Explicit On
 
+Imports System
 Imports System.Collections.Generic
 Imports Newtonsoft.Json
 Imports Newtonsoft.Json.Linq
@@ -170,11 +171,48 @@ Public Class DeliveryOrderPayload
     Public Property items As List(Of ReceiptItem)
 End Class
 
-' Label QR barang (QRLABEL/thermal): itemId + harga + QR(itemId), `copies` salinan.
+' Label QR barang (QRLABEL/thermal): harga, QR(itemId), tanggal harga; `copies` salinan.
+' P-1226 (register repo Go, perintah pemilik 29 Des 2026): itemId tidak lagi dicetak sebagai teks, hanya
+' menjadi isi QR.
 Public Class QrItemLabelPayload
     Public Property itemId As String
     Public Property salesPrice As Double
     Public Property copies As Integer
+    ' Opsional (sejak 1.7.0): tanggal harga (artinya ditentukan server, docs/printer-v1-formatting.md), teks persis yyyy-MM-dd tanpa jam.
+    ' Tidak ada, kosong, atau bentuk lain = label dicetak tanpa baris tanggal; cetak tidak gagal
+    ' (QrLabelFormat.FormatPriceChangeDate). Jangan mengirim tanggal berjam: Newtonsoft menebak
+    ' "2026-12-29T00:00:00" sebagai tanggal, bukan teks, sehingga tanggalnya tidak tercetak.
+    <JsonConverter(GetType(OptionalTextConverter))>
+    Public Property priceChangedOn As String
+End Class
+
+' Pembaca isian teks opsional yang tidak pernah menggagalkan pembacaan payload: nilai yang bukan
+' teks (angka, benar/salah, objek, larik, tanggal hasil tebakan Newtonsoft, null) dibaca sebagai
+' Nothing. Tanpa ini, objek atau larik di isian teks membuat ToObject melempar galat dan label
+' tidak tercetak sama sekali (P-1226: isian tanggal yang salah tidak boleh menggagalkan cetak).
+Public Class OptionalTextConverter
+    Inherits JsonConverter
+
+    Public Overrides ReadOnly Property CanWrite As Boolean
+        Get
+            Return False
+        End Get
+    End Property
+
+    Public Overrides Function CanConvert(objectType As Type) As Boolean
+        Return objectType Is GetType(String)
+    End Function
+
+    Public Overrides Function ReadJson(reader As JsonReader, objectType As Type, existingValue As Object,
+                                       serializer As JsonSerializer) As Object
+        If reader.TokenType = JsonToken.String Then Return TryCast(reader.Value, String)
+        reader.Skip()   ' objek/larik: lewati seluruh isinya supaya isian sesudahnya tetap terbaca
+        Return Nothing
+    End Function
+
+    Public Overrides Sub WriteJson(writer As JsonWriter, value As Object, serializer As JsonSerializer)
+        Throw New NotSupportedException()
+    End Sub
 End Class
 
 ' Label QR invoice: invoiceNo + QR(invoiceNo).
