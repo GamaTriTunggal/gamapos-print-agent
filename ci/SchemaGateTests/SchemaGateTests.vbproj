@@ -33,5 +33,8 @@
     <Compile Include="../../src/SpikeTransport/ConfigBackup.vb" Link="ConfigBackup.vb" />
     <Compile Include="../../src/SpikeTransport/DownloadGuard.vb" Link="DownloadGuard.vb" />
     <Compile Include="../../src/SpikeTransport/StallAwareDownloader.vb" Link="StallAwareDownloader.vb" />
+    <!-- P-1226: format tanggal label barang (murni) + kelas payload v1 untuk uji baca `priceChangedOn`. -->
+    <Compile Include="../../src/SpikeTransport/QrLabelFormat.vb" Link="QrLabelFormat.vb" />
+    <Compile Include="../../src/SpikeTransport/Models.vb" Link="Models.vb" />
   </ItemGroup>
 </Project>

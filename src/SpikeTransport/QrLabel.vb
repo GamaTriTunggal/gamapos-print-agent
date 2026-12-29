@@ -3,7 +3,10 @@
 ' Port modGlobalProcedure.printQrCode & printQrInv + encodeQrCode (modGlobalFunction).
 ' BEDA dari nota teks: pakai PrintDocument + GDI (DrawString/DrawImage) + ZXing.Net (BarcodeWriter → Bitmap).
 ' Targeting: set PrinterSettings.PrinterName = Resolve("QRLABEL") LANGSUNG (tak perlu SetDefaultPrinter).
-' qr_item_label: itemId + harga (Courier 17 bold) lalu QR(itemId), `copies` salinan.
+' qr_item_label: harga (Courier 17 bold), QR(itemId), lalu tanggal harga (artinya ditentukan server)
+'                (Courier 12 bold, dd/MM/yyyy; hanya bila payload membawa `priceChangedOn` yang sah);
+'                `copies` salinan. itemId tidak dicetak sebagai teks (P-1226, perintah pemilik
+'                29 Des 2026). Gambar: QrLabelLayout.vb; angka letak dan format tanggal: QrLabelFormat.vb.
 ' qr_invoice   : invoiceNo (Courier 8 bold) lalu QR(invoiceNo), 1 salinan.
 ' Run di thread STA (sama spt cetak PrintDocument lain). ZXing.Net 0.16.9 — API persis aplikasi lama.
 ' P-592 (residu PR-12): peran QRLABEL BELUM dipetakan → tetap dicetak ke printer default Windows
@@ -25,17 +28,6 @@ End Class
 
 Module QrLabel
 
-    ' Port encodeQrCode (ZXing.Net) — Bitmap QR.
-    Private Function EncodeQr(value As String, size As Integer) As Bitmap
-        Dim writer As New ZXing.BarcodeWriter()
-        writer.Format = ZXing.BarcodeFormat.QR_CODE
-        writer.Options = New ZXing.Common.EncodingOptions()
-        writer.Options.Height = size
-        writer.Options.Width = size
-        writer.Options.Margin = 0
-        Return writer.Write(value)
-    End Function
-
     Public Function PrintQrItemLabel(p As QrItemLabelPayload) As QrPrintOutcome
         Dim outcome As QrPrintOutcome = Nothing
         RunSta(Sub() outcome = RenderQrItem(p))
@@ -43,10 +35,10 @@ Module QrLabel
     End Function
 
     Private Function RenderQrItem(p As QrItemLabelPayload) As QrPrintOutcome
-        Dim itemId As String = If(p.itemId, "")
-        Dim priceStr As String = Fmt(p.salesPrice)
+        ' Harga, isi QR, dan tanggal disusun di satu tempat yang juga dipanggil uji (P-1226).
+        Dim texts As ItemLabelTexts = BuildItemLabelTexts(p)
         Dim copies As Integer = Math.Min(20, Math.Max(1, p.copies))   ' clamp [1..20]: cegah cetak massal + CShort overflow
-        Return PrintViaDoc(Sub(e As PrintPageEventArgs) DrawTwoLineQr(e, itemId, priceStr, itemId, 17), copies)
+        Return PrintViaDoc(Sub(e As PrintPageEventArgs) DrawItemLabel(e.Graphics, texts), copies)
     End Function
 
     Public Function PrintQrInvoice(p As QrInvoicePayload) As QrPrintOutcome
@@ -91,21 +83,6 @@ Module QrLabel
         End Using
         Return outcome
     End Function
-
-    ' itemId + harga lalu QR (label barang).
-    Private Sub DrawTwoLineQr(e As PrintPageEventArgs, lineA As String, lineB As String, qrValue As String, fontSize As Integer)
-        Using f As New Font("Courier New", fontSize, FontStyle.Bold)
-            Const x As Single = 10.0F
-            Dim y As Single = 3.0F
-            e.Graphics.DrawString(lineA, f, Brushes.Black, x, y)
-            y += fontSize + 5
-            e.Graphics.DrawString(lineB, f, Brushes.Black, x, y)
-            y += fontSize + 5
-            Using qr As Bitmap = EncodeQr(qrValue, 70)
-                e.Graphics.DrawImage(qr, x, y)
-            End Using
-        End Using
-    End Sub
 
     ' Satu baris teks lalu QR (label invoice).
     Private Sub DrawOneLineQr(e As PrintPageEventArgs, lineA As String, qrValue As String, fontSize As Integer)

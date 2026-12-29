@@ -455,7 +455,12 @@ kandidat (bukan rilis armada) dan contoh JSON lewat `POST /print`.
 
 Label barang dan label invoice menggunakan area sekitar **40 × 30 mm**.
 
-Sumber: [QrLabel.vb](../src/SpikeTransport/QrLabel.vb).
+Sumber: [QrLabel.vb](../src/SpikeTransport/QrLabel.vb) (printer, ukuran
+stiker, salinan, label invoice),
+[QrLabelLayout.vb](../src/SpikeTransport/QrLabelLayout.vb) (gambar label
+barang dan pembuat QR), dan
+[QrLabelFormat.vb](../src/SpikeTransport/QrLabelFormat.vb) (angka letak label
+barang dan format tanggal).
 
 Berbeda dari dua printer sebelumnya:
 
@@ -482,13 +487,150 @@ layout otomatis diputar atau sudah lulus secara fisik.
 
 | Label | Teks | QR dan salinan |
 |---|---|---|
-| Barang | ID dan harga, Courier New 17 pt Bold | QR berisi ID; salinan dari payload dibatasi 1–20 |
+| Barang (sejak agen 1.7.0, P-1226) | Harga, Courier New 17 pt Bold, di atas QR; tanggal harga (artinya di bagian berikut), Courier New 12 pt Bold, `dd/MM/yyyy`, di bawah QR. Kode barang tidak dicetak sebagai teks | QR berisi kode barang (`itemId`); salinan dari payload dibatasi 1–20 |
+| Barang (agen 1.6.0 ke bawah) | ID dan harga, Courier New 17 pt Bold, dua baris di atas QR | QR berisi ID; salinan dari payload dibatasi 1–20 |
 | Invoice | Nomor invoice, Courier New 8 pt Bold | QR berisi nomor invoice; satu salinan per pemanggilan |
 
-Teks dimulai pada koordinat `x = 10`, `y = 3`. Pada label barang, posisi
-vertikal maju sebesar `fontSize + 5` setelah setiap baris teks; invoice
-memiliki satu baris sebelum QR. QR dibuat sebagai bitmap 70 × 70 dengan
-margin encoder nol.
+Label invoice tidak berubah: teks dimulai pada koordinat `x = 10`, `y = 3`,
+posisi vertikal maju `fontSize + 5`, lalu QR. QR kedua label dibuat sebagai
+bitmap 70 × 70 dengan margin encoder nol.
+
+### Label barang sejak agen 1.7.0 (P-1226, 29 Desember 2026)
+
+Perintah pemilik 29 Desember 2026 (register `gamapos-go-2` P-1226): «Sebelum
+rilis agent, saya ingin anda skalian ubah dulu desain print label. Saat ini
+kan urutannya: A. Kode barang B. Harga C. QR. Nah saya ingin ini di update
+sbb: A. Harga B.QR C. Tanggal terakhir harga diubah. Notice disini kode barang
+tidak dipakai lagi karena saya jujur merasa itu tidak berguna dan tanggal
+terakhir jauh lebih berguna.»
+
+Susunan dari atas ke bawah, satuan GDI perseratus inci, semuanya `x = 10`:
+
+| Bagian | `y` | Bentuk | Isi |
+|---|---|---|---|
+| Harga | 3 | Courier New 17 pt Bold | `salesPrice` dengan format `###,###` (pemisah ribuan mengikuti setelan Windows; harga 0 = teks kosong, sama seperti label lama) |
+| QR | 25 | bitmap 70 × 70, `DrawImage(qr, x, y)` tanpa ukuran | `itemId` |
+| Tanggal | 95 | Courier New 12 pt Bold | `priceChangedOn` ditulis `dd/MM/yyyy` (mis. `29/12/2026`), tanpa kata pengantar |
+
+- Harga menempati tempat baris pertama label lama; QR naik 22 satuan (dari
+  `y = 47` ke `y = 25`), sehingga jarak harga ke QR sama dengan jarak baris
+  harga ke QR pada label lama. Tanggal digambar sesudah QR.
+- Tanggal datang dari isian opsional payload `priceChangedOn`: teks persis
+  `yyyy-MM-dd`, tanpa jam. `schemaVersion` tetap 1.
+- Tanpa isian itu, atau isinya bukan tanggal `yyyy-MM-dd` yang sah (kosong,
+  bentuk lain, tanggal berjam, `2026-02-30`, angka, objek), label dicetak
+  harga dan QR saja di tempat yang sama, dan cetak tidak gagal
+  (`QrLabelFormat.FormatPriceChangeDate`, pembaca `OptionalTextConverter` di
+  `Models.vb`). Tanggal berjam seperti `2026-12-29T00:00:00` ditebak
+  Newtonsoft sebagai tanggal, bukan teks, jadi tidak tercetak: server wajib
+  mengirim tanggal saja.
+- Arti tanggal ditentukan server, bukan agen (register `gamapos-go-2`
+  P-1226, putusan pemilik 29 Desember 2026): tanggal = yang TERBARU antara
+  (a) hari terakhir harga jual barang itu berubah (naik maupun turun) dan
+  (b) tanggal barang, yaitu hari barang dibuat, hari terakhir barang masuk
+  sebagai baris beli di Barang In walau harga jualnya sama, atau hari
+  terakhir barang disimpan lewat Ubah Harga massal walau yang berubah hanya
+  modal (kolom `list_item.mod_date`; nilai penanda `1000-01-01` berarti
+  kosong dan tidak dihitung). Gunanya: pemilik toko yang melihat label bisa
+  menilai apakah harganya masih berlaku. Nama isian `priceChangedOn` tetap
+  walau artinya lebih luas dari namanya.
+- Agen tidak menyaring tanggal: tanggal `yyyy-MM-dd` yang sah apa pun
+  dicetak, termasuk tanggal penanda (`0001-01-01` tercetak `01/01/0001`,
+  `1970-01-01` tercetak `01/01/1970`). Memilih tanggal adalah tugas server:
+  barang yang tidak punya tanggal (tidak pernah berubah harga jual DAN
+  tanggal barangnya kosong) tidak dikirimi `priceChangedOn`.
+- Tulisan tanggal tidak mengikuti setelan wilayah Windows (kalender dan
+  pemisah tanggal dikunci di kode).
+- Payload diubah menjadi tiga teks label di satu tempat,
+  `QrLabelFormat.BuildItemLabelTexts` (harga, isi QR, tanggal); jalur cetak
+  dan uji memanggil fungsi yang sama.
+- Agen 1.6.0 ke bawah mengabaikan isian baru dan mencetak susunan lama.
+  Selama armada belum seluruhnya 1.7.0, label dari PC yang berbeda bisa
+  berbeda susunan.
+- Tanpa teks kode barang, label yang QR-nya rusak tidak lagi memuat kode yang
+  bisa dibaca mata. Itu pilihan pemilik dalam perintah di atas.
+
+Letak terukur (BUKAN ukuran kertas): tinta yang benar-benar tergambar, diukur
+`ci/LabelLayoutNet48Tests` di Windows dengan huruf Courier New (CI run
+52496543441, commit `8aa6f52`, 29 Desember 2026; bitmap QR 70 × 70 piksel pada
+96 dpi), satuan perseratus inci, contoh harga `62,500` dan tanggal
+`29/12/2026`:
+
+| Bagian | Tinta `x` | Tinta `y` | Catatan |
+|---|---|---|---|
+| Harga 17 pt | 16,5 sampai 99,25 | 8 sampai 25 | `9,999,999` berakhir di `x` 143,5 |
+| Kotak hitam QR | 12,5 sampai 78,75 | 27,5 sampai 93,75 | sama untuk kode 6 dan 12 huruf |
+| Tanggal 12 pt | 13,5 sampai 114,5 | 97 sampai 110,75 | 10 huruf |
+
+Stiker ±157 × 118, jadi sisa di bawah tinta tanggal 7,25 satuan (±1,8 mm) dan
+jarak kotak hitam QR ke tinta tanggal 3,25 satuan. Label lama memakai tinggi
+sampai ±115,8 (kotak hitam QR terbawah, hitungan). Harga 10 huruf pas-pasan
+dan harga 11 huruf keluar stiker (hitungan dari lebar huruf); batas lebar
+harga ini sama dengan label lama. QR terbaca ulang dari gambar label utuh pada
+400 dpi dan 203 dpi, dengan dan tanpa tanggal.
+
+Tanggal di `y = 95`, bukan `y = 98` seperti usul awal pemetaan. Di 98 sel
+tanggal berakhir ±116,9 dari tinggi stiker ±118 (sisa ±1 satuan, ±0,3 mm); di
+95 sel berakhir ±113,9 (sisa ±4 satuan, ±1 mm), jadi tepi bawah lebih
+longgar. Harganya: jarak kosong antara kotak hitam QR terbawah (±93,8) dan
+tinta tanggal (mulai ±96,8) tinggal ±3 satuan — kurang dari 1 mm, kira-kira
+satu kotak QR — tepat di bawah pola sudut kiri-bawah QR. Aturan QR meminta
+tepi kosong empat kotak di sekeliling QR. Uji bitmap membaca QR dari gambar
+label utuh, tetapi penentunya pemindai toko pada bukti kertas: bila QR sulit
+terbaca, `y` tanggal digeser turun (ruangnya ±4 satuan) atau huruf tanggal
+dikecilkan, lalu dibuktikan kertas lagi.
+
+Perilaku lama yang terbawa (bukan akibat P-1226; jarak harga ke QR sama
+dengan label lama): bitmap QR mulai `y = 25` dan digambar sesudah harga,
+sedangkan ekor koma pada harga turun sampai kira-kira `y = 26` sampai 27.
+Pada Windows berpemisah ribuan koma (mis. `62,500`) tepi putih bitmap QR
+menimpa ±1 sampai 2 satuan ekor koma itu; pada pemisah titik (Windows
+berbahasa Indonesia) tidak terjadi. Uji bitmap tidak mengukurnya (tinta harga
+diukur hanya di atas `y = 25`). Kini harga adalah baris utama label, jadi
+"koma harga utuh" ikut diperiksa pada bukti kertas. Mengubahnya (harga
+digambar sesudah QR) = perubahan letak: butuh ketok pemilik dan kertas lagi.
+
+Ukuran QR di kertas mengikuti dpi bitmap QR (`DrawImage` tanpa ukuran): pada
+96 dpi, 70 piksel = ±72,9 satuan. Bila Windows memberi dpi lain kepada
+proses agen, ukuran QR ikut berubah; ini berlaku juga untuk label lama dan
+label invoice.
+
+**Bukti yang ada dan yang belum ada:**
+
+- Ada (bukan kertas): `ci/LabelLayoutNet48Tests` menggambar label ke bitmap di
+  .NET Framework 4.8 dengan fungsi yang sama dengan jalur cetak, lalu
+  memeriksa semua tinta di dalam 157 × 118, tinta terbawah label bertanggal
+  ≤ 113, label tanpa tanggal tidak bertinta dari `y = 95` ke bawah dan bagian
+  atasnya sama persis, tinta QR mulai ±`y = 28`, harga `9,999,999` dan tanggal
+  tidak melewati lebar stiker, huruf yang dipakai benar Courier New, dan QR
+  terbaca kembali (kode 6 dan 12 huruf). "QR terbaca kembali" berarti: pada
+  gambar 400 dpi QR harus ditemukan dan terbaca dari gambar label UTUH
+  (gagal = merah); pada gambar 203 dpi hitam-putih, bila QR tidak ditemukan
+  di label utuh, pembaca dicoba lagi pada daerah QR saja dan itu tercatat
+  sebagai `WARNING` di keluaran uji — lulus dengan `WARNING` berarti isi QR
+  benar, tetapi pencarian QR di label utuh pada ukuran itu tidak terbukti.
+  Uji yang sama menggambar kedua fixture label barang dari payload-nya lewat
+  `BuildItemLabelTexts` (langkah yang sama dengan jalur cetak) dan memeriksa
+  isi QR = `itemId` serta gambarnya sama dengan harga, kode, dan tanggal yang
+  digambar langsung; teks yang tertukar tempat membuatnya merah. Kanvas uji
+  beresolusi 100 dpi (1 piksel halaman = perseratus inci) dan diperbesar
+  dengan `ScaleTransform`; uji lebih dulu memeriksa kanvas itu sendiri
+  (ukuran kotak hitam QR dan tinggi angka 17 pt). Gambarnya tersimpan sebagai
+  berkas hasil run CI `item-label-preview`. Angka letak dan penyusunan teks
+  dari payload dikunci `ci/SchemaGateTests/QrLabelFormatTests.vb`. Run Windows
+  pertamanya hijau: CI run 52496543441 (commit `8aa6f52`, 29 Desember 2026);
+  angka terukurnya ada di tabel "Letak terukur" di atas.
+- **BELUM ada: cetakan di printer label.** Tidak ada bukti kertas untuk
+  susunan baru ini, dan dokumen ini juga tidak memuat bukti kertas untuk
+  susunan lama. Yang belum terbukti: stiker 40 × 30 mm benar-benar terpilih
+  di driver, tanggal tidak terpotong di tepi bawah (sisa ±1,8 mm di gambar), QR terbaca
+  pemindai toko dengan tanggal ±1 kotak QR di bawahnya, koma harga utuh, dan
+  huruf 12 pt terbaca mata. **Cetakan di printer label sasaran adalah gerbang
+  sebelum 1.7.0 DIPROMOSIKAN** (ceklis `RELEASE.md` bagian "Promosi";
+  dikerjakan pada pre-release di komputer toko pemilik); uji bitmap dan build tidak menggantikannya. Bila tanggal
+  terpotong, letaknya diubah lagi (mis. huruf tanggal 11 pt) dan dibuktikan
+  kertas lagi; jarak QR ke tanggal hanya beberapa satuan, jadi menaikkan `y`
+  tanggal hampir tidak punya ruang.
 
 Angka koordinat GDI tersebut tidak boleh dibaca sebagai milimeter. Ukuran
 bitmap bukan jaminan ukuran QR fisik 70 mm atau 70 unit kertas. Layout saat

@@ -13,8 +13,14 @@ Konvensi nama: `<jobType>.sample.json` (mis. `cashier_receipt.sample.json`, `ret
 
 `v2/sale_cash.sample.json` adalah contoh **kontrak nota v2 yang belum aktif**
 untuk tes parser murni, bukan job yang boleh dikirim ke agent rilis. Seluruh
-fixture di akar folder tetap v1; smoke Windows saat ini mengharapkan 17 job
+fixture di akar folder tetap v1; smoke Windows saat ini mengharapkan 18 job
 v1 dan menolak schema 2. Jangan memasukkan fixture v2 ke putaran cetak v1.
+
+`qr_item_label_price_date.sample.json` (P-1226 register `gamapos-go-2`, agen
+1.7.0) = label barang v1 dengan isian opsional `priceChangedOn` (teks
+`yyyy-MM-dd`, tanpa jam): harga, QR, lalu tanggal `dd/MM/yyyy`.
+`qr_item_label.sample.json` sengaja dibiarkan tanpa isian itu: bukti payload
+lama tetap tercetak (harga dan QR, tanpa baris tanggal).
 
 `v2/delivery_note*.sample.json` (P-645 / CO-11) adalah salinan apa adanya dari
 `gamapos-go-2/internal/platform/printagent/testdata/` — sumber kebenaran

@@ -131,11 +131,11 @@ try {
     $t = Invoke-RestMethod "$base/print/test" -Method Post -TimeoutSec 60
     if ($t.ok -ne $true -or -not $t.printed) { Fail "/print/test gagal: $($t | ConvertTo-Json -Compress)" } else { Ok "/print/test -> $($t.printed)" }
 
-    # 9) Cetak 17 fixtures ke printer virtual (PowerPacks → default Windows diganti sesaat oleh
+    # 9) Cetak 18 fixtures ke printer virtual (PowerPacks → default Windows diganti sesaat oleh
     #    WithRolePrinter; label QR → PrinterSettings.PrinterName). Bukti = berkas keluaran bertambah.
     if ($hasPdf) {
         $fixtures = Get-ChildItem (Join-Path $PSScriptRoot "..\fixtures\*.sample.json")
-        if ($fixtures.Count -lt 17) { Fail "fixtures < 17 (ada $($fixtures.Count))" }
+        if ($fixtures.Count -lt 18) { Fail "fixtures < 18 (ada $($fixtures.Count))" }
         foreach ($f in $fixtures) {
             $body = Get-Content $f.FullName -Raw
             try {

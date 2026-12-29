@@ -86,7 +86,19 @@ jobs:
       # proses .NET Framework 4.8 berbeda dari .NET 8 yang menjalankan langkah di atas.
       - name: Syarat pasang pembaruan di .NET Framework 4.8 (runtime agen)
         run: dotnet run --project ci/UpdateGateNet48Tests/UpdateGateNet48Tests.vbproj -c Release
-      - name: Smoke (listener :9111, bentuk endpoint, 17 fixtures ke printer virtual)
+      # P-1226: label QR barang digambar ke bitmap dengan fungsi yang sama dengan jalur cetak, di runtime
+      # dan GDI+ agen: batas stiker 157 x 118, baris tanggal ada/tidak ada, QR terbaca. Bukan bukti kertas.
+      # Gambarnya disimpan sebagai berkas hasil run supaya bisa dilihat mata sebelum ada cetakan.
+      - name: Tata letak label barang di .NET Framework 4.8 (P-1226; bitmap, tanpa printer)
+        run: dotnet run --project ci/LabelLayoutNet48Tests/LabelLayoutNet48Tests.vbproj -c Release -- fixtures item-label-preview
+      - name: Unggah pratinjau label barang
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: item-label-preview
+          path: item-label-preview/
+          if-no-files-found: ignore
+      - name: Smoke (listener :9111, bentuk endpoint, 18 fixtures ke printer virtual)
         shell: pwsh
         run: ./ci/smoke.ps1 -Exe (Resolve-Path src/SpikeTransport/bin/Release/net48/GamaPrintAgent.SpikeTransport.exe)
       - name: Pratinjau jendela Status (P-626; bukan gerbang)

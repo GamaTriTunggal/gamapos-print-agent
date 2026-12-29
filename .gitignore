@@ -46,3 +46,6 @@ Releases/
 
 ## Paket uji lain dari ci/test-package.ps1 (DA-09) — tidak pernah di-commit
 Releases-*/
+
+## Pratinjau label barang dari ci/LabelLayoutNet48Tests (P-1226) — keluaran uji, tidak pernah di-commit
+item-label-preview/

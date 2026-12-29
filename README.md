@@ -44,7 +44,7 @@ Item dan footer dipreflight sebelum header dicetak; ini belum membuktikan
 lebar sebenarnya atau keberhasilan driver. Uji murni
 lintas platform:
 `dotnet run --project ci/SchemaGateTests/SchemaGateTests.vbproj -c Release -- fixtures`
-(11 kasus gerbang, 7 rute kemampuan, 17 fixture v1, varian/mutasi nota v2, baris jumlah untuk
+(11 kasus gerbang, 7 rute kemampuan, 18 fixture v1, varian/mutasi nota v2, baris jumlah untuk
 tunai/diskon/pembulatan/EDC/campuran/DP, planner nama/item dan format uang).
 Build Linux lulus;
 smoke Windows dan printer fisik masih gerbang terpisah.
@@ -82,6 +82,7 @@ src/SpikeTransport/      → seluruh kode agent (nama folder warisan spike Juni 
   SchemaGate.vb, SaleV2Parser.vb → pagar schema v1 + parser nota v2 belum aktif
   SaleV2Receipt.vb, SaleV2Rows.vb, SaleV2Format.vb, ReceiptNameLayout.vb, SaleV2ItemLayout.vb → draf layout v2 belum aktif
   Printing.vb, *Receipt.vb, DeliveryOrder.vb, QrLabel.vb, AmountListSlip.vb → 14 jobType (layout nota)
+  QrLabelFormat.vb, QrLabelLayout.vb → label QR barang (P-1226): angka letak + format tanggal (murni, teruji) dan gambar harga, QR, tanggal
   Printers.vb            → peta peran → printer Windows (printers.json), ganti default sesaat utk PowerPacks
   PrinterSetup.vb        → Pasang Otomatis: unduh paket golden (SHA-256), jalankan installer (apd | seagull)
   RecipeCatalog.vb       → katalog resep: benih → disk → server, verifikasi Ed25519, anti-rollback
@@ -89,12 +90,13 @@ src/SpikeTransport/      → seluruh kode agent (nama folder warisan spike Juni 
   Updater.vb, Tray.vb, AutoStart.vb, AppPaths.vb → auto-update Velopack, ikon tray, Run key HKCU, jalur data
   ConfigBackup.vb        → salinan printers.json di %APPDATA% + pemulihan saat menyala (DA-45; aturan murni + langkah berkas, teruji)
   UpdateGate.vb, InstallFolderProcesses.vb → syarat pasang pembaruan (fungsi murni, teruji) + daftar proses dari folder pemasangan
-fixtures/                → 17 sample JSON per jobType (uji Lapis 1 + smoke CI); fixtures/catalog/ = katalog uji v0 bertanda tangan
+fixtures/                → 18 sample JSON per jobType (uji Lapis 1 + smoke CI); fixtures/catalog/ = katalog uji v0 bertanda tangan
 reference/               → PDF "kebenaran" hasil cetak app VB.NET lama (pembanding visual)
 lib/                     → Microsoft.VisualBasic.PowerPacks.dll (di-vendor; bukan NuGet)
 ci/smoke.ps1             → smoke di runner Windows (lihat §CI)
 ci/SchemaGateTests/      → uji fungsi murni tanpa printer (schema, layout v2, jendela Status, syarat pasang pembaruan, salinan pemetaan printer) + daftar proses sungguhan di Windows
 ci/UpdateGateNet48Tests/ → uji syarat pasang pembaruan yang sama (berkas dibagi) di .NET Framework 4.8, runtime agen; hanya di Windows
+ci/LabelLayoutNet48Tests/ → uji tata letak label QR barang (P-1226): label digambar ke bitmap di .NET Framework 4.8; hanya di Windows; bukan bukti kertas
 ci/install-vpk.ps1       → pasang CLI `vpk` pada versi paket NuGet Velopack di vbproj (satu tempat versi)
 ci/test-package.ps1      → paket UJI tanpa rilis: tiga paket berversi pra-rilis lewat pack.ps1 (lihat §CI)
 docs/                    → RELEASE.md (ceklis), release-journal.md
@@ -143,7 +145,7 @@ Body `/print` TIDAK disimpan kecuali debug di-opt-in (`GAMA_AGENT_DEBUG_JOBS=1` 
 | GET     | `/health`            | `{ ok, agentVersion, schemaVersion, mode, deviceId, osArch, catalogVersion, catalogSource, supportedPrintSchemas, supportedPrintJobTypesV2 }` — field cetak aditif build lokal masih `[1]`/`[]`; versi dibaca dari assembly (`<Version>` vbproj = satu sumber) |
 | GET     | `/printers`          | `{ ok, installed[], roles{CASHIER,DELIVERY,QRLABEL,REPORT}, default }` |
 | POST    | `/printers/config`   | simpan peta peran → `printers.json` |
-| POST    | `/print`             | amplop job v1 (BEKU) → cetak ke printer peran. Label QR (`qr_item_label`/`qr_invoice`): balasan + `printer` yang dipakai; peran QRLABEL belum dipetakan → tetap dicetak ke default Windows + `warning:"ROLE_UNMAPPED"` & `message` (1.2.0) |
+| POST    | `/print`             | amplop job v1 (BEKU) → cetak ke printer peran. Label QR (`qr_item_label`/`qr_invoice`): balasan + `printer` yang dipakai; peran QRLABEL belum dipetakan → tetap dicetak ke default Windows + `warning:"ROLE_UNMAPPED"` & `message` (1.2.0). Label barang `qr_item_label` sejak 1.7.0 (P-1226, perintah pemilik 29 Des 2026): harga, QR berisi `itemId`, lalu tanggal harga; `itemId` tidak dicetak sebagai teks. Tanggal harga dipilih server: yang terbaru antara hari terakhir harga jual berubah dan tanggal barang (dibuat, terakhir masuk lewat Barang In, atau terakhir disimpan lewat Ubah Harga massal). Tanggal datang dari isian opsional payload `priceChangedOn` (teks persis `yyyy-MM-dd`, tanpa jam) dan dicetak `dd/MM/yyyy`; tanpa isian itu, atau isinya bukan tanggal `yyyy-MM-dd` yang sah, label dicetak harga dan QR saja dan cetak tidak gagal. Agen tidak menyaring tanggal; barang yang tidak punya tanggal (tidak pernah berubah harga jual DAN tanggal barangnya kosong) tidak dikirimi `priceChangedOn`. `schemaVersion` tetap 1; agen 1.6.0 ke bawah mengabaikan isian itu dan mencetak susunan lama (kode, harga, QR). Label faktur `qr_invoice` tidak berubah |
 | POST    | `/print/test`        | tanpa body: halaman uji ke PDF; body `{printerRole}`: halaman uji ke printer PERAN (`{ok, printer, role}`; `ROLE_UNMAPPED` bila belum dipetakan) |
 | GET     | `/recipes`           | model yang DIKENAL agent ini (dari katalog; resep `disabled` disembunyikan) — gerbang fakta tombol Pasang Otomatis (P-573) |
 | POST    | `/setup/printer`     | `{model}` → mulai pemasangan (async); `UNSUPPORTED_MODEL` bila tak ada di katalog |
@@ -301,8 +303,13 @@ lewat variabel ini.
 
 `.github/workflows/ci.yml` (windows-latest, tiap push/PR): grep larangan uninstall driver (aturan mutlak 2) dan satu pintu
 pasang pembaruan → `dotnet build` Release → `ci/SchemaGateTests` (.NET 8) → `ci/UpdateGateNet48Tests` (syarat pasang
-pembaruan di .NET Framework 4.8, runtime agen) → `ci/smoke.ps1`: jalankan exe sebagai proses latar, tunggu `:9111`, periksa bentuk `/health` (versi = `<Version>`),
-`/printers`, `/setup/status`, `/print/test`, katalog uji (sah/diubah/rusak), lalu putar 17 fixture ke `POST /print` dengan
+pembaruan di .NET Framework 4.8, runtime agen) → `ci/LabelLayoutNet48Tests` (P-1226: label QR barang digambar ke bitmap
+di .NET Framework 4.8 dengan fungsi yang sama dengan jalur cetak; memeriksa tinta di dalam stiker 157 × 118, baris tanggal
+ada dan tidak ada, QR terbaca dari gambar label utuh pada 400 dpi (pada 203 dpi boleh hanya dari daerah QR, tercatat
+`WARNING`), label dari payload kedua fixture; gambarnya disimpan sebagai berkas hasil run `item-label-preview`; bukan
+bukti kertas) →
+`ci/smoke.ps1`: jalankan exe sebagai proses latar, tunggu `:9111`, periksa bentuk `/health` (versi = `<Version>`),
+`/printers`, `/setup/status`, `/print/test`, katalog uji (sah/diubah/rusak), lalu putar 18 fixture ke `POST /print` dengan
 `printers.json` yang memetakan semua peran ke printer virtual "Generic / Text Only" berport berkas (tanpa dialog); 1.2.0
 menambah: `waiting_printer`/`WAITING_CABLE` + `/setup/cancel` (resep uji `TEST-LABEL`), auto-map dua tahap conflict/applied
 (`TEST-EXISTING` = antrean printer virtual), label QR tanpa QRLABEL → `warning`; 1.6.0 menambah (DA-45): salinan di

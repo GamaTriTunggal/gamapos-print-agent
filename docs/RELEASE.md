@@ -8,6 +8,10 @@ tidak ada program lain yang hidup dari folder pemasangan, atau saat agen dinyala
 1.5.1 dan sebelumnya memasang kira-kira semenit sesudah unduh — menurut kode Velopack 1.2.0; pengamatannya di mesin
 uji adalah butir DA-02 papan `gamapos-go-2` `board-desktop-app` dan belum dikerjakan.
 
+**1.6.0 tidak dirilis penuh.** Ia tetap pre-release dan digantikan 1.7.0 atas perintah pemilik 29 Des 2026 (label barang
+P-1226 dimasukkan sebelum agen dirilis). 1.7.0 memuat seluruh isi 1.6.0, jadi bagi komputer toko semua kalimat "sejak
+1.6.0" di dokumen ini mulai berlaku saat 1.7.0 terpasang.
+
 **Menarik rilis (tandai pre-release lagi) bukan jalan mundur yang lengkap.** Karena jarak terunduh ke terpasang kini
 bisa berjam-jam:
 
@@ -18,7 +22,7 @@ bisa berjam-jam:
   pemeriksaan itu (komputer dimatikan lalu dinyalakan besok pagi), paket itu TETAP terpasang saat agen menyala.
 - Yang dibuang hanya berkas paket (`.nupkg`). `Update.exe` di folder pemasangan sudah ditimpa dengan milik rilis itu
   begitu paketnya terunduh (Velopack `UpdateManager.DownloadUpdatesAsync`) dan TIDAK dikembalikan. Selama versi Velopack
-  sama dengan rilis sebelumnya (1.6.0: tetap 1.2.0) isinya sama. Untuk rilis yang menaikkan Velopack, menarik rilis
+  sama dengan rilis sebelumnya (1.6.0 dan 1.7.0: tetap 1.2.0) isinya sama. Untuk rilis yang menaikkan Velopack, menarik rilis
   meninggalkan `Update.exe` baru di komputer yang sudah mengunduh — hitung itu saat memutuskan menaikkan Velopack.
 - Komputer yang sudah memasang: tetap di versi itu. Velopack tidak pernah menawarkan versi lebih rendah.
 
@@ -26,22 +30,28 @@ Obat yang pasti untuk rilis cacat = rilis perbaikan bernomor lebih tinggi. Rilis
 diri versi yang cacat itu bekerja; karena itu butir "bukti mesin uji" di bawah wajib untuk rilis yang menyentuh jalur
 pembaruan.
 
-**Jalan mundur 1.6.0 (disiapkan sebelum 1.6.0 terbit untuk semua toko).** Bukan menarik rilis, melainkan menerbitkan
-1.6.1 yang berisi kode 1.5.1:
+**Jalan mundur 1.7.0 (disiapkan sebelum 1.7.0 terbit untuk semua toko).** Bukan menarik rilis, melainkan menerbitkan
+1.7.1 yang berisi kode 1.5.1. Nomornya harus di atas 1.7.0 karena Velopack tidak pernah menawarkan versi lebih rendah:
 
-- Cabang `rollback-1.6.1-old-code` (commit 9419c42 = main `faca712` + `<Version>` 1.6.1; isi program sama persis dengan
-  v1.5.1). Bukti laptop 27 Des 2026: build Release net48 0 peringatan, `SchemaGateTests` lulus. Format `printers.json`
-  tidak berubah di 1.6.0, jadi kode lama membaca pemetaan yang ada; `printers.backup.json` dibiarkan dan tidak dibaca.
-- Langkah (tiap langkah izin pemilik): `gh workflow run release -f version=1.6.1 --ref rollback-1.6.1-old-code`
+- Cabang `rollback-1.7.1-old-code` **BELUM dibuat** (keadaan 29 Des 2026). Isinya: main `faca712` (isi program sama
+  persis dengan v1.5.1) + `<Version>` 1.7.1. Sebelum centang pre-release 1.7.0 dihapus, cabang itu harus ada di GitHub
+  dan lulus build Release net48 + `SchemaGateTests` (ceklis Promosi di bawah); buktinya ditulis di sini.
+- Format `printers.json` tidak berubah di 1.6.0 maupun 1.7.0, jadi kode lama membaca pemetaan yang ada;
+  `printers.backup.json` dibiarkan dan tidak dibaca. Kode lama mengabaikan isian `priceChangedOn` dan mencetak label
+  barang susunan lama (kode, harga, QR; P-1226); web tidak perlu diubah untuk jalan mundur ini.
+- Cabang lama `rollback-1.6.1-old-code` (commit 9419c42, `<Version>` 1.6.1, disiapkan 27 Des 2026 untuk 1.6.0) tidak
+  menolong komputer yang sudah 1.7.0: 1.6.1 lebih rendah dari 1.7.0. Cabang itu masih ada di GitHub; menghapusnya =
+  izin pemilik.
+- Langkah (tiap langkah izin pemilik): `gh workflow run release -f version=1.7.1 --ref rollback-1.7.1-old-code`
   (workflow `release` selama ini selesai ±1 sampai 2 menit) → periksa 6 aset + SHA-256 → hapus centang pre-release.
-- Yang sampai dan kapan: komputer yang sudah di 1.6.0 mengunduh 1.6.1 dalam ≤ 6 jam dan memasangnya saat aman (agen
-  menganggur 10 menit, atau saat agen dinyalakan) — lewat pembaruan diri milik 1.6.0 sendiri, jadi hanya menolong bila
-  cacatnya bukan di jalur itu. Komputer yang masih di 1.5.1 langsung menerima 1.6.1.
-- Menandai 1.6.0 pre-release lagi boleh dikerjakan bersamaan, tetapi itu hanya menahan komputer yang belum mengunduh.
-  Satu lubang lama yang tercatat (register `gamapos-go-2` P-1217, bukan dari 1.6.0): bila sumber masih menawarkan versi
-  di atas versi terpasang, paket terunduh lain yang LEBIH TINGGI dari tawaran itu tidak dibuang dan bisa terpasang saat
-  agen menganggur. Menerbitkan versi lebih tinggi tidak terkena lubang ini; menarik rilis terkena.
-- Sesudah 1.6.0 terbukti baik di armada, cabang itu dihapus; nomor 1.6.1 tetap bebas dipakai rilis berikutnya selama
+- Yang sampai dan kapan: komputer yang sudah di 1.7.0 mengunduh 1.7.1 dalam ≤ 6 jam dan memasangnya saat aman (agen
+  menganggur 10 menit, atau saat agen dinyalakan) — lewat pembaruan diri milik 1.7.0 sendiri, jadi hanya menolong bila
+  cacatnya bukan di jalur itu. Komputer yang masih di 1.5.1 langsung menerima 1.7.1.
+- Menandai 1.7.0 pre-release lagi boleh dikerjakan bersamaan, tetapi itu hanya menahan komputer yang belum mengunduh.
+  Satu lubang lama yang tercatat (register `gamapos-go-2` P-1217, bukan dari 1.6.0 atau 1.7.0): bila sumber masih
+  menawarkan versi di atas versi terpasang, paket terunduh lain yang LEBIH TINGGI dari tawaran itu tidak dibuang dan bisa
+  terpasang saat agen menganggur. Menerbitkan versi lebih tinggi tidak terkena lubang ini; menarik rilis terkena.
+- Sesudah 1.7.0 terbukti baik di armada, cabang itu dihapus; nomor 1.7.1 tetap bebas dipakai rilis berikutnya selama
   belum pernah diterbitkan.
 
 ## Hal yang diketahui pada jalur pembaruan (1.6.0)
@@ -221,7 +231,18 @@ pembaruan.
 - [ ] Jalan mundur ditulis di baris jurnal sesuai kenyataan (lihat "Menarik rilis" di atas): menandai pre-release lagi
       hanya menahan komputer yang belum memasang; sisanya butuh rilis bernomor lebih tinggi atau `Setup.exe` per komputer.
 - [ ] Rilis bernomor lebih tinggi berisi kode rilis sebelumnya sudah SIAP sebelum centang pre-release dihapus: cabangnya
-      ada di GitHub, lulus build + `SchemaGateTests`, dan perintah rilisnya tertulis di jurnal (1.6.0: "Jalan mundur
-      1.6.0" di atas).
+      ada di GitHub, lulus build + `SchemaGateTests`, dan perintah rilisnya tertulis di jurnal (1.7.0: "Jalan mundur
+      1.7.0" di atas — cabang `rollback-1.7.1-old-code` dengan `<Version>` 1.7.1, BELUM dibuat per 29 Des 2026;
+      perintahnya `gh workflow run release -f version=1.7.1 --ref rollback-1.7.1-old-code`).
+- [ ] **Bukti kertas label barang** (P-1226; wajib untuk rilis yang menyentuh `QrLabel.vb`, `QrLabelLayout.vb`, atau
+      `QrLabelFormat.vb` — 1.7.0 menyentuh ketiganya). Dikerjakan pada PRE-RELEASE di komputer toko pemilik (pilot),
+      SEBELUM centang pre-release dihapus: `ci/LabelLayoutNet48Tests` hanya menggambar ke bitmap; printer label,
+      driver, dan stiker yang terpilih tidak pernah ikut di CI. Satu label barang sungguhan dicetak dari halaman
+      GamaPOS ke printer label berstiker 40 × 30 mm. Yang diperiksa di kertas: tanggal utuh dan tidak terpotong di
+      tepi bawah; tidak ada tulisan kode barang; QR terbaca pemindai toko dan isinya kode barang (tinta tanggal hanya
+      ±1 kotak QR di bawah QR — bila sulit terbaca, `y` tanggal digeser, versi dinaikkan, dan butir ini diulang);
+      harga terbaca dan koma atau titik pemisah ribuannya utuh (tepi putih QR bisa menimpa ekor koma,
+      `printer-v1-formatting.md` bagian label). Hasil dan fotonya dicatat di baris jurnal dan di
+      `printer-v1-formatting.md` bagian label. Tanpa butir ini rilis tidak dipromosikan.
 - [ ] Hapus pre-release lama yang menumpuk (feed Velopack membaca 10 rilis terakhir).
 - [ ] Baris jurnal ditutup dengan tanggal promosi.
