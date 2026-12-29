@@ -33,9 +33,10 @@ pembaruan.
 **Jalan mundur 1.7.0 (disiapkan sebelum 1.7.0 terbit untuk semua toko).** Bukan menarik rilis, melainkan menerbitkan
 1.7.1 yang berisi kode 1.5.1. Nomornya harus di atas 1.7.0 karena Velopack tidak pernah menawarkan versi lebih rendah:
 
-- Cabang `rollback-1.7.1-old-code` **BELUM dibuat** (keadaan 29 Des 2026). Isinya: main `faca712` (isi program sama
-  persis dengan v1.5.1) + `<Version>` 1.7.1. Sebelum centang pre-release 1.7.0 dihapus, cabang itu harus ada di GitHub
-  dan lulus build Release net48 + `SchemaGateTests` (ceklis Promosi di bawah); buktinya ditulis di sini.
+- Cabang `rollback-1.7.1-old-code` **dibuat 30 Des 2026**, commit `06e3476` di GitHub (izin pemilik 30 Des 2026).
+  Isinya: main `faca712` (isi program sama persis dengan v1.5.1) + `<Version>` 1.7.1. Bukti 30 Des 2026 (laptop,
+  .NET SDK 8): build Release net48 0 peringatan 0 galat; `SchemaGateTests` lulus (17 fixtures v1 + 24 fixtures v2).
+  Tidak dirilis.
 - Format `printers.json` tidak berubah di 1.6.0 maupun 1.7.0, jadi kode lama membaca pemetaan yang ada;
   `printers.backup.json` dibiarkan dan tidak dibaca. Kode lama mengabaikan isian `priceChangedOn` dan mencetak label
   barang susunan lama (kode, harga, QR; P-1226); web tidak perlu diubah untuk jalan mundur ini.
@@ -232,7 +233,7 @@ pembaruan.
       hanya menahan komputer yang belum memasang; sisanya butuh rilis bernomor lebih tinggi atau `Setup.exe` per komputer.
 - [ ] Rilis bernomor lebih tinggi berisi kode rilis sebelumnya sudah SIAP sebelum centang pre-release dihapus: cabangnya
       ada di GitHub, lulus build + `SchemaGateTests`, dan perintah rilisnya tertulis di jurnal (1.7.0: "Jalan mundur
-      1.7.0" di atas — cabang `rollback-1.7.1-old-code` dengan `<Version>` 1.7.1, BELUM dibuat per 29 Des 2026;
+      1.7.0" di atas — cabang `rollback-1.7.1-old-code` dengan `<Version>` 1.7.1, dibuat 30 Des 2026 (`06e3476`);
       perintahnya `gh workflow run release -f version=1.7.1 --ref rollback-1.7.1-old-code`).
 - [ ] **Bukti kertas label barang** (P-1226; wajib untuk rilis yang menyentuh `QrLabel.vb`, `QrLabelLayout.vb`, atau
       `QrLabelFormat.vb` — 1.7.0 menyentuh ketiganya). Dikerjakan pada PRE-RELEASE di komputer toko pemilik (pilot),
