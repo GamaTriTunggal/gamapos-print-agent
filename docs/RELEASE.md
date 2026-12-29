@@ -134,18 +134,6 @@ pembaruan.
       (delta berversi) + `P-xxx` register — commit repo Go menyebut commit repo ini.
 - [ ] Perubahan perilaku cetak armada (aturan mutlak 3) sudah DIKETOK pemilik dan disebut di
       catatan rilis; bila belum, cabut dari rilis.
-- [ ] **Bukti kertas label barang** (P-1226; wajib untuk rilis yang menyentuh `QrLabel.vb`, `QrLabelLayout.vb`, atau
-      `QrLabelFormat.vb` — 1.7.0 menyentuh ketiganya). Dikerjakan SEBELUM pre-release dibuat. `ci/LabelLayoutNet48Tests`
-      hanya menggambar ke bitmap; printer label, driver, dan stiker yang terpilih tidak pernah ikut di CI. Agennya =
-      paket uji CI dari commit yang akan dirilis (berkas hasil run `ci` bernama `test-package-<versi>-test.<N>.1`,
-      README §CI; untuk 1.7.0: `test-package-1.7.0-test.<N>.1`), bukan pre-release. Dari agen itu, ke printer label
-      sasaran berstiker 40 × 30 mm, lewat `POST /print`: `fixtures/qr_item_label_price_date.sample.json` (harga, QR,
-      tanggal) dan `fixtures/qr_item_label.sample.json` (harga dan QR saja). Yang diperiksa di kertas: tanggal
-      `29/12/2026` utuh dan tidak terpotong di tepi bawah; tidak ada tulisan kode barang; QR terbaca pemindai toko dan
-      isinya kode barang (tinta tanggal hanya ±1 kotak QR di bawah QR — bila sulit terbaca, `y` tanggal digeser dan
-      butir ini diulang); harga terbaca dan koma atau titik pemisah ribuannya utuh (tepi putih QR bisa menimpa ekor
-      koma, `printer-v1-formatting.md` bagian label). Hasil dan fotonya dicatat di baris jurnal dan di
-      `printer-v1-formatting.md` bagian label. Tanpa butir ini pre-release tidak dibuat.
 - [ ] Hash SHA-256 paket golden yang dirujuk katalog dicatat di catatan rilis (sumber:
       `gamapos-go-2/internal/features/printagentcatalog/catalog.json`).
 - [ ] Kunci publik katalog di `RecipeCatalog.vb` = `pubkey.go` server (kunci privat TIDAK pernah
@@ -246,5 +234,15 @@ pembaruan.
       ada di GitHub, lulus build + `SchemaGateTests`, dan perintah rilisnya tertulis di jurnal (1.7.0: "Jalan mundur
       1.7.0" di atas — cabang `rollback-1.7.1-old-code` dengan `<Version>` 1.7.1, BELUM dibuat per 29 Des 2026;
       perintahnya `gh workflow run release -f version=1.7.1 --ref rollback-1.7.1-old-code`).
+- [ ] **Bukti kertas label barang** (P-1226; wajib untuk rilis yang menyentuh `QrLabel.vb`, `QrLabelLayout.vb`, atau
+      `QrLabelFormat.vb` — 1.7.0 menyentuh ketiganya). Dikerjakan pada PRE-RELEASE di komputer toko pemilik (pilot),
+      SEBELUM centang pre-release dihapus: `ci/LabelLayoutNet48Tests` hanya menggambar ke bitmap; printer label,
+      driver, dan stiker yang terpilih tidak pernah ikut di CI. Satu label barang sungguhan dicetak dari halaman
+      GamaPOS ke printer label berstiker 40 × 30 mm. Yang diperiksa di kertas: tanggal utuh dan tidak terpotong di
+      tepi bawah; tidak ada tulisan kode barang; QR terbaca pemindai toko dan isinya kode barang (tinta tanggal hanya
+      ±1 kotak QR di bawah QR — bila sulit terbaca, `y` tanggal digeser, versi dinaikkan, dan butir ini diulang);
+      harga terbaca dan koma atau titik pemisah ribuannya utuh (tepi putih QR bisa menimpa ekor koma,
+      `printer-v1-formatting.md` bagian label). Hasil dan fotonya dicatat di baris jurnal dan di
+      `printer-v1-formatting.md` bagian label. Tanpa butir ini rilis tidak dipromosikan.
 - [ ] Hapus pre-release lama yang menumpuk (feed Velopack membaca 10 rilis terakhir).
 - [ ] Baris jurnal ditutup dengan tanggal promosi.

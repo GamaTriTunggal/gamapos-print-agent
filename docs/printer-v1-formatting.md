@@ -550,26 +550,24 @@ Susunan dari atas ke bawah, satuan GDI perseratus inci, semuanya `x = 10`:
 - Tanpa teks kode barang, label yang QR-nya rusak tidak lagi memuat kode yang
   bisa dibaca mata. Itu pilihan pemilik dalam perintah di atas.
 
-Hitungan letak (BUKAN ukuran kertas; angka huruf dihitung dari tabel huruf
-Liberation Mono Bold di laptop Linux, yang lebar hurufnya dibuat sama dengan
-Courier New, dan QR dihitung untuk bitmap 96 dpi):
+Letak terukur (BUKAN ukuran kertas): tinta yang benar-benar tergambar, diukur
+`ci/LabelLayoutNet48Tests` di Windows dengan huruf Courier New (CI run
+52496543441, commit `8aa6f52`, 29 Desember 2026; bitmap QR 70 × 70 piksel pada
+96 dpi), satuan perseratus inci, contoh harga `62,500` dan tanggal
+`29/12/2026`:
 
-| Bagian | Dari `y` | Sampai `y` | Catatan |
+| Bagian | Tinta `x` | Tinta `y` | Catatan |
 |---|---|---|---|
-| Sel harga 17 pt | 3 | ±29,8 | garis dasar ±22,7 |
-| Bitmap QR | 25 | ±97,9 | kotak hitam ±28,1 sampai ±93,8 untuk kode sampai 12 huruf |
-| Sel tanggal 12 pt | 95 | ±113,9 | garis dasar ±108,9 |
+| Harga 17 pt | 16,5 sampai 99,25 | 8 sampai 25 | `9,999,999` berakhir di `x` 143,5 |
+| Kotak hitam QR | 12,5 sampai 78,75 | 27,5 sampai 93,75 | sama untuk kode 6 dan 12 huruf |
+| Tanggal 12 pt | 13,5 sampai 114,5 | 97 sampai 110,75 | 10 huruf |
 
-Tinggi stiker ±118, jadi sisa di bawah sel tanggal ±4 satuan (±1 mm). Label
-lama memakai tinggi sampai ±115,8 (kotak hitam QR terbawah). Lebar: tanggal
-10 huruf berakhir ±113 dari 157; harga 9 huruf (`9,999,999`) ±141,5; harga
-10 huruf ±155,6 (pas-pasan); harga 11 huruf keluar stiker — batas lebar harga
-ini sama dengan label lama.
-
-Angka di tabel ini belum diganti angka Windows. `ci/LabelLayoutNet48Tests`
-mencetak angka terukurnya (baris `all ink … price … QR … date …`) saat
-berjalan di Windows; sesudah run pertama, angka itu disalin ke tabel ini dan
-kalimat "dihitung dari Liberation Mono" di atas dihapus.
+Stiker ±157 × 118, jadi sisa di bawah tinta tanggal 7,25 satuan (±1,8 mm) dan
+jarak kotak hitam QR ke tinta tanggal 3,25 satuan. Label lama memakai tinggi
+sampai ±115,8 (kotak hitam QR terbawah, hitungan). Harga 10 huruf pas-pasan
+dan harga 11 huruf keluar stiker (hitungan dari lebar huruf); batas lebar
+harga ini sama dengan label lama. QR terbaca ulang dari gambar label utuh pada
+400 dpi dan 203 dpi, dengan dan tanpa tanggal.
 
 Tanggal di `y = 95`, bukan `y = 98` seperti usul awal pemetaan. Di 98 sel
 tanggal berakhir ±116,9 dari tinggi stiker ±118 (sisa ±1 satuan, ±0,3 mm); di
@@ -619,22 +617,17 @@ label invoice.
   dengan `ScaleTransform`; uji lebih dulu memeriksa kanvas itu sendiri
   (ukuran kotak hitam QR dan tinggi angka 17 pt). Gambarnya tersimpan sebagai
   berkas hasil run CI `item-label-preview`. Angka letak dan penyusunan teks
-  dari payload dikunci `ci/SchemaGateTests/QrLabelFormatTests.vb`. Saat bagian
-  ini ditulis (29 Desember 2026, laptop Linux) proyek uji bitmap itu baru
-  dikompilasi, **belum pernah dijalankan**: ia hanya jalan di Windows. Run
-  Windows pertamanya bisa merah tanpa ada cacat di kode cetak (batasnya
-  dihitung dari huruf Liberation Mono, bukan Courier New; uji menuntut bitmap
-  QR 96 dpi); hasil dan nomor run-nya dicatat di `release-journal.md` baris
-  1.7.0.
+  dari payload dikunci `ci/SchemaGateTests/QrLabelFormatTests.vb`. Run Windows
+  pertamanya hijau: CI run 52496543441 (commit `8aa6f52`, 29 Desember 2026);
+  angka terukurnya ada di tabel "Letak terukur" di atas.
 - **BELUM ada: cetakan di printer label.** Tidak ada bukti kertas untuk
   susunan baru ini, dan dokumen ini juga tidak memuat bukti kertas untuk
   susunan lama. Yang belum terbukti: stiker 40 × 30 mm benar-benar terpilih
-  di driver, tanggal tidak terpotong di tepi bawah (sisa ±1 mm), QR terbaca
+  di driver, tanggal tidak terpotong di tepi bawah (sisa ±1,8 mm di gambar), QR terbaca
   pemindai toko dengan tanggal ±1 kotak QR di bawahnya, koma harga utuh, dan
   huruf 12 pt terbaca mata. **Cetakan di printer label sasaran adalah gerbang
-  sebelum PRE-RELEASE 1.7.0 dibuat** (ceklis `RELEASE.md` bagian "Sebelum
-  `pack.ps1`"; agennya paket uji CI dari commit yang sama, bukan
-  pre-release); uji bitmap dan build tidak menggantikannya. Bila tanggal
+  sebelum 1.7.0 DIPROMOSIKAN** (ceklis `RELEASE.md` bagian "Promosi";
+  dikerjakan pada pre-release di komputer toko pemilik); uji bitmap dan build tidak menggantikannya. Bila tanggal
   terpotong, letaknya diubah lagi (mis. huruf tanggal 11 pt) dan dibuktikan
   kertas lagi; jarak QR ke tanggal hanya beberapa satuan, jadi menaikkan `y`
   tanggal hampir tidak punya ruang.
