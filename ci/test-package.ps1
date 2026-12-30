@@ -22,14 +22,29 @@
 #
 # Paket uji TIDAK PERNAH diunggah sebagai rilis: versi percobaan bukan versi yang tercatat di jurnal rilis.
 #
+# Paket PERCOBAAN jendela GamaPOS (Tahap 2 papan, DA-10/DA-11): pemanggilan yang sama dengan judul GamaPOS,
+# proyek jendela sebagai proyek tambahan, dan label "trial". Menurut aturan SemVer (label dibandingkan huruf
+# demi huruf) X.Y.Z-test.N.M < X.Y.Z-trial.N.M < X.Y.Z, jadi paket percobaan berada DI ATAS semua paket uji
+# berlabel "test" (dari run mana pun) dan tetap DI BAWAH rilis X.Y.Z sungguhan:
+#   .\ci\test-package.ps1 -Label trial -WithoutGithubPath -PackTitle "GamaPOS" `
+#       -ExtraProjects src/PosWindow/PosWindow.vbproj -MustContain GamaPOS.exe,Microsoft.Web.WebView2.Core.dll `
+#       -MustNotContain WebView2Loader.dll
+#
 # Pakai (Windows, dari mana saja; vpk sudah terpasang lewat ci\install-vpk.ps1):
 #   .\ci\test-package.ps1
 #   .\ci\test-package.ps1 -Version 1.6.5
-#   .\ci\test-package.ps1 -PackTitle "GamaPOS" -ExtraProjects src/Window/Window.vbproj
 param(
     [string]$Version = "",
     [string]$PackTitle = "",
-    [string[]]$ExtraProjects = @()
+    [string[]]$ExtraProjects = @(),
+    # Label pra-rilis versi paket: X.Y.Z-<label>.N.M. Huruf kecil dan angka, diawali huruf.
+    [string]$Label = "test",
+    # Tanpa paket ketiga (0.0.1-<label>.N.0, jalur GitHub Releases).
+    [switch]$WithoutGithubPath,
+    # Berkas (jalur relatif di dalam paket, pemisah "/") yang WAJIB ada di publish\ dan di paket penuh.
+    [string[]]$MustContain = @(),
+    # Berkas yang TIDAK boleh ada di publish\ maupun di paket penuh.
+    [string[]]$MustNotContain = @()
 )
 $ErrorActionPreference = "Stop"
 
@@ -42,6 +57,15 @@ $declared = [regex]::Match((Get-Content $proj -Raw), '<Version>([^<]+)</Version>
 $pattern = '^([0-9]+)\.([0-9]+)\.([0-9]+)$'
 if ($declared -notmatch $pattern) { throw "<Version> vbproj bukan X.Y.Z: '$declared'" }
 if ($Version -and $Version -notmatch $pattern) { throw "Versi paket uji bukan X.Y.Z: '$Version'" }
+if ($Label -cnotmatch '^[a-z][a-z0-9]*$') { throw "Label pra-rilis tidak sah: '$Label'" }
+# Judul paket yang diharapkan tertulis di dalam paket (bawaan pack.ps1 bila -PackTitle kosong).
+$expectedTitle = "Gama Print Agent"
+if ($PackTitle) { $expectedTitle = $PackTitle }
+# Pengenal taskbar pintasan paket harus sama dengan konstanta jendela GamaPOS (dibaca dari sumbernya).
+$windowRules = Get-Content "src/PosWindow/WindowRules.vb" -Raw
+$expectedAumid = [regex]::Match($windowRules, 'Friend Const TaskbarAppId As String = "([^"]+)"').Groups[1].Value
+if ($expectedAumid -cne "velopack.GamaPrintAgent") { throw "WindowRules.TaskbarAppId tidak terbaca atau berubah: '$expectedAumid'" }
+Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 # Nomor run CI: naik tiap run, tanpa nol di depan (syarat SemVer untuk bagian angka).
 $run = "0"
@@ -80,6 +104,48 @@ function New-TestPackage([string]$PackVersion, [string]$OutputDir, [bool]$Stamp)
         throw "$($feed[0].Name) di $OutputDir tidak mendaftar tepat satu paket penuh versi $PackVersion (isi: $($listed -join ', '))"
     }
 
+    # Isi paket penuh: pengenal paket, judul, program utama, dan prasyarat dibaca dari paketnya sendiri.
+    # Program utama HARUS tetap agen dan prasyarat HARUS tetap .NET Framework 4.8 saja: Velopack memeriksa
+    # prasyarat juga saat pembaruan, jadi prasyarat baru (mis. webview2) memunculkan dialog di komputer toko.
+    $zip = [System.IO.Compression.ZipFile]::OpenRead($full[0].FullName)
+    try {
+        $names = @($zip.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
+        $nuspecEntry = @($zip.Entries | Where-Object { $_.FullName -notmatch '[\\/]' -and $_.FullName -like '*.nuspec' })
+        if ($nuspecEntry.Count -ne 1) { throw "Paket $($full[0].Name) tanpa tepat satu berkas .nuspec di akarnya" }
+        $reader = New-Object System.IO.StreamReader($nuspecEntry[0].Open())
+        try { $nuspec = $reader.ReadToEnd() } finally { $reader.Dispose() }
+    } finally { $zip.Dispose() }
+    function Read-Meta([string]$name) { [regex]::Match($nuspec, "<$name>([^<]*)</$name>").Groups[1].Value }
+    $meta = [ordered]@{ id = (Read-Meta "id"); title = (Read-Meta "title"); version = (Read-Meta "version")
+                        mainExe = (Read-Meta "mainExe"); runtimeDependencies = (Read-Meta "runtimeDependencies")
+                        shortcutAumid = (Read-Meta "shortcutAumid") }
+    Write-Host ("Isi paket: " + (($meta.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join "; "))
+    if ($meta.id -cne "GamaPrintAgent") { throw "Pengenal paket bukan GamaPrintAgent: '$($meta.id)'" }
+    if ($meta.title -cne $expectedTitle) { throw "Judul paket '$($meta.title)' bukan '$expectedTitle'" }
+    if ($meta.version -cne $PackVersion) { throw "Versi di dalam paket '$($meta.version)' bukan '$PackVersion'" }
+    if ($meta.mainExe -cne $mainExe) { throw "Program utama paket '$($meta.mainExe)' bukan agen ($mainExe)" }
+    if ($meta.runtimeDependencies -cne "net48") { throw "Prasyarat paket '$($meta.runtimeDependencies)' bukan 'net48' saja" }
+    # Pengenal taskbar pintasan paket (AppUserModelID). Agen memasangnya lewat VelopackApp.Run; jendela GamaPOS
+    # memasang pengenal yang SAMA sendiri (src/PosWindow/WindowRules.vb, TaskbarAppId), supaya tombol taskbar
+    # jendela menyatu dengan pintasan GamaPOS dan pin dari tombol itu menunjuk exe agen. Bila vpk kelak menulis
+    # nilai lain, konstanta itu dan uji aturan jendela harus ikut diubah.
+    if ($meta.shortcutAumid -cne $expectedAumid) { throw "Pengenal taskbar pintasan paket '$($meta.shortcutAumid)' bukan '$expectedAumid'" }
+    $published = @(Get-ChildItem (Join-Path $root "publish") -Recurse -File | ForEach-Object { $_.FullName.Substring((Join-Path $root "publish").Length + 1).Replace('\', '/') } | Sort-Object)
+    Write-Host "Isi publish\ ($($published.Count)): $($published -join ', ')"
+    foreach ($needed in @($mainExe) + $MustContain) {
+        $relative = $needed.Replace('\', '/')
+        if (-not (Test-Path (Join-Path $root ("publish\" + $relative.Replace('/', '\'))))) { throw "publish\ tidak memuat $relative" }
+        $inPackage = @($names | Where-Object { $_ -ceq "lib/app/$relative" })
+        if ($inPackage.Count -ne 1) { throw "Paket $($full[0].Name) tidak memuat lib/app/$relative" }
+    }
+    foreach ($unwanted in $MustNotContain) {
+        $relative = $unwanted.Replace('\', '/')
+        if ($published -ccontains $relative) { throw "publish\ memuat $relative, yang tidak boleh ada" }
+        if (@($names | Where-Object { $_ -ceq "lib/app/$relative" }).Count -ne 0) { throw "Paket $($full[0].Name) memuat lib/app/$relative, yang tidak boleh ada" }
+    }
+    $appFiles = @($names | Where-Object { $_ -like 'lib/app/*' -and -not $_.EndsWith('/') })
+    Write-Host "Berkas program di paket ($($appFiles.Count)): $(($appFiles | ForEach-Object { $_.Substring(8) } | Sort-Object) -join ', ')"
+
     Get-ChildItem $OutputDir -File | ForEach-Object {
         "{0,12:N0} B  {1}  {2}" -f $_.Length, (Get-FileHash $_.FullName -Algorithm SHA256).Hash, $_.Name
     } | Write-Host
@@ -92,12 +158,14 @@ if ($Version) {
     New-TestPackage $Version "Releases" $true
     $first = $Version
 } else {
-    $first  = "$declared-test.$run.1"
-    $second = "$declared-test.$run.2"
-    $third  = "0.0.1-test.$run.0"
+    $first  = "$declared-$Label.$run.1"
+    $second = "$declared-$Label.$run.2"
     New-TestPackage $first  "Releases" $false
     New-TestPackage $second "Releases-next" $false
-    New-TestPackage $third  "Releases-github-path" $false
+    if (-not $WithoutGithubPath) {
+        $third = "0.0.1-$Label.$run.0"
+        New-TestPackage $third "Releases-github-path" $false
+    }
 }
 
 # Nama berkas hasil run untuk langkah unggah workflow.
