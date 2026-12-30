@@ -1,12 +1,13 @@
-# Ceklis rilis Gama Print Agent
+# Ceklis rilis GamaPOS untuk Windows (agen cetak + jendela)
 
 Satu rilis = SELURUH armada PC kasir (≤ 6 jam + restart PC), tanpa jalan pulang otomatis.
 Setiap butir wajib dicentang; hasilnya dicatat di `release-journal.md`.
 
 Sejak 1.6.0 "≤ 6 jam" adalah waktu paket TERUNDUH. Paket baru terpasang saat aman: agen menganggur 10 menit dan
-tidak ada program lain yang hidup dari folder pemasangan, atau saat agen dinyalakan (README §Pembaruan diri). Agen
-1.5.1 dan sebelumnya memasang kira-kira semenit sesudah unduh — menurut kode Velopack 1.2.0; pengamatannya di mesin
-uji adalah butir DA-02 papan `gamapos-go-2` `board-desktop-app` dan belum dikerjakan.
+tidak ada program lain yang hidup dari folder pemasangan, atau saat agen dinyalakan tanpa membuka jendela (masuk
+Windows) (README §Pembaruan diri). Agen 1.5.1 dan sebelumnya memasang kira-kira semenit sesudah unduh — menurut kode
+Velopack 1.2.0; pengamatannya di mesin uji adalah butir DA-02 papan `gamapos-go-2` `board-desktop-app` dan belum
+dikerjakan.
 
 **1.6.0 tidak dirilis penuh.** Ia tetap pre-release dan digantikan 1.7.0 atas perintah pemilik 29 Des 2026 (label barang
 P-1226 dimasukkan sebelum agen dirilis). 1.7.0 memuat seluruh isi 1.6.0, jadi bagi komputer toko semua kalimat "sejak
@@ -19,7 +20,8 @@ bisa berjam-jam:
 - Komputer yang SUDAH mengunduh tetapi belum memasang: paketnya dibuang pada pemeriksaan berikutnya ke GitHub yang
   BERHASIL. Pemeriksaan berjalan tiap 6 jam; pemeriksaan yang gagal (tanpa jaringan, GitHub menolak) tidak membuang apa
   pun dan baru diulang 6 jam kemudian, jadi tidak ada batas waktu yang pasti. Bila agennya dinyalakan lagi sebelum
-  pemeriksaan itu (komputer dimatikan lalu dinyalakan besok pagi), paket itu TETAP terpasang saat agen menyala.
+  pemeriksaan itu (komputer dimatikan lalu dinyalakan besok pagi), paket itu TETAP terpasang saat agen menyala. Agen
+  1.6.0 dan 1.7.0 punya satu lubang lagi di sini (P-1217, bagian "Jalan mundur 1.7.0"), ditutup di 1.8.0.
 - Yang dibuang hanya berkas paket (`.nupkg`). `Update.exe` di folder pemasangan sudah ditimpa dengan milik rilis itu
   begitu paketnya terunduh (Velopack `UpdateManager.DownloadUpdatesAsync`) dan TIDAK dikembalikan. Selama versi Velopack
   sama dengan rilis sebelumnya (1.6.0 dan 1.7.0: tetap 1.2.0) isinya sama. Untuk rilis yang menaikkan Velopack, menarik rilis
@@ -52,8 +54,23 @@ pembaruan.
   Satu lubang lama yang tercatat (register `gamapos-go-2` P-1217, bukan dari 1.6.0 atau 1.7.0): bila sumber masih
   menawarkan versi di atas versi terpasang, paket terunduh lain yang LEBIH TINGGI dari tawaran itu tidak dibuang dan bisa
   terpasang saat agen menganggur. Menerbitkan versi lebih tinggi tidak terkena lubang ini; menarik rilis terkena.
+  **Ditutup di kode 1.8.0** (`UpdateGate.IsWithdrawnPackage`: paket terunduh yang versinya bukan versi yang ditawarkan
+  sumber dibuang pada pemeriksaan itu juga, sebelum tawarannya diunduh); agen 1.7.0 ke bawah tetap punya lubang ini
+  sampai naik ke 1.8.0.
 - Sesudah 1.7.0 terbukti baik di armada, cabang itu dihapus; nomor 1.7.1 tetap bebas dipakai rilis berikutnya selama
   belum pernah diterbitkan.
+
+**Jalan mundur 1.8.0 (BELUM disiapkan; wajib siap sebelum 1.8.0 dipromosikan).** Sama caranya: menerbitkan 1.8.1 yang
+berisi kode 1.7.0.
+
+- Cabangnya **belum dibuat**. Isinya nanti: tag `v1.7.0` + `<Version>` 1.8.1 (`pack.ps1` milik 1.7.0, tanpa jendela).
+  Dibangun, lulus `SchemaGateTests`, dan didorong ke GitHub dengan izin pemilik; perintah rilisnya ditulis di jurnal.
+- Akibatnya di komputer toko: jendela GamaPOS hilang, ikon berganti nama lagi menjadi "Gama Print Agent" dan hanya
+  menyalakan agen; toko kembali memakai GamaPOS di browser. Pemetaan printer tetap (format `printers.json` tidak berubah).
+- Kode 1.7.0 tidak mengenal folder `%LOCALAPPDATA%\GamaPOS\window\` dan tidak punya kait copot: login jendela dan nilai Run
+  `GamaPrintAgent` tertinggal bila aplikasi dicopot sesudah mundur. Hapus dengan tangan, atau naikkan lagi ke versi
+  berjendela.
+- Pembaruan 1.8.0 → 1.8.1 baru terpasang sesudah jendela ditutup (syarat pasang yang sama).
 
 ## Hal yang diketahui pada jalur pembaruan (1.6.0)
 
@@ -109,6 +126,8 @@ pembaruan.
   salinannya layak dipakai, salinan itu dipulihkan menjadi `printers.json` (log `Config: printers.json tidak terbaca -
   dipulihkan dari salinan (N peran)`). Pemetaan yang sengaja dikosongkan (`{}`) terbaca, jadi tetap menang dan salinan
   ikut kosong.
+- **Login di jendela GamaPOS bertahan** (rancangan 1.8.0): data jendela di `%LOCALAPPDATA%\GamaPOS\window\`, yang tidak
+  disentuh `Setup.exe`. Bukti mesin ujinya butir "Bukti mesin uji untuk jendela GamaPOS" di bawah.
 - **Tetap hilang** (tidak disalin): `logs\`, `jobs\`, `setup\`, `catalog\`, `debug.flag`, penanda pemulihan printer default.
   Log yang hilang berarti jejak sebelum `Setup.exe` tidak ada lagi di komputer itu.
 - Salinan bertahan lintas uninstall (folder yang sama dengan `device-id`): pasang lagi sesudah uninstall = pemetaan lama
@@ -122,7 +141,9 @@ pembaruan.
 - [ ] CI hijau di commit yang akan dirilis (`.github/workflows/ci.yml`).
 - [ ] `<Version>` di `SpikeTransport.vbproj` dinaikkan (SATU sumber sejak 1.1.0 — `/health` membacanya
       dari assembly; smoke CI memeriksa keduanya sama).
-- [ ] Tidak ada jalur kode uninstall/downgrade driver (aturan mutlak 2): `grep -ri "uninstall\|printui\|Remove-Printer" src/` hanya mengenai komentar.
+- [ ] Tidak ada jalur kode uninstall/downgrade driver (aturan mutlak 2): `grep -ri "uninstall\|printui\|Remove-Printer" src/`
+      hanya mengenai komentar dan kait copot aplikasi (`OnBeforeUninstallFastCallback` di `Program.Main`, yang membuang catatan
+      nyala otomatis dan data jendela; tidak menyentuh printer).
 - [ ] Pintu pasang pembaruan tetap satu (sejak 1.6.0; README §Pembaruan diri): di luar komentar, `ApplyUpdatesAndRestart`
       hanya dipanggil `Updater.TryApplyWhenSafe`, tidak ada `WaitExitThenApplyUpdates`, dan `SetAutoApplyOnStartup(False)`
       masih ada di `Program.Main` — dijaga langkah CI "Satu pintu pasang pembaruan".
@@ -143,21 +164,32 @@ pembaruan.
 ## `pack.ps1` + unggah
 
 - [ ] `pack.ps1 -Version X` di Windows 64-bit: workflow **release** (Actions, runner windows-latest x64; sejak 1.3.0) atau VM pemilik.
-      Tanpa parameter paket uji (`-StampVersion`, `-OutputDir`, `-PackTitle`, `-ExtraProjects`). CLI `vpk` dipasang
+      Tanpa parameter paket uji (`-StampVersion`, `-OutputDir`). Paketnya berisi dua program. CLI `vpk` dipasang
       `ci/install-vpk.ps1` pada versi paket NuGet Velopack di vbproj.
 - [ ] Yang diunggah sebagai rilis HANYA hasil workflow release / `pack.ps1 -Version X` di atas, dengan `X` polos
       (`X.Y.Z`, tanpa akhiran `-test`). Berkas hasil run CI `test-package-*` (README §CI) adalah paket uji dan tidak
       pernah menjadi rilis.
 - [ ] GitHub Release `vX` dibuat sebagai **PRE-RELEASE** (pilot) — seluruh aset `Releases\` (workflow release membuatnya otomatis).
+- [ ] **Pindai antivirus** atas berkas pre-release (bukan paket uji): tiap `.exe` di `Setup.exe` dan `Portable.zip` dipindai
+      Microsoft Defender di mesin uji (`MpCmdRun.exe -Scan -ScanType 3 -File <berkas>`), nol deteksi, keluarannya disimpan.
+      Berkasnya tidak bertanda tangan (putusan pemilik 30 Des 2026: tanpa sertifikat), jadi ini penjaga satu-satunya.
+- [ ] **Pembaruan dari versi yang dipakai toko**: di mesin uji, dari rilis penuh terakhir (1.7.0) dan dari versi lama yang
+      masih mungkin dipakai (1.5.1) ke versi ini, tanpa pertanyaan ke pengguna; sesudahnya `/health` versi baru, pemetaan
+      printer tetap, satu nota tercetak, ikon bernama GamaPOS, jendela tidak terbuka sendiri.
 - [ ] PC uji pemilik memasang `Setup.exe` pre-release; `/health` melaporkan versi baru.
 - [ ] **Bukti mesin uji untuk rilis yang menyentuh jalur pembaruan** (`Updater.vb`, `UpdateGate.vb`,
       `DownloadGuard.vb`, `StallAwareDownloader.vb`, `InstallFolderProcesses.vb`, bagian Velopack di `Program.Main`, timer pasang di `Tray.vb`, atau versi Velopack). CI
       hanya menguji fungsi murni dan exe dari folder build, tempat Velopack melaporkan "tidak terpasang"; jalur pasang
       pada agen TERPASANG tidak pernah berjalan di CI. Sebelum promosi, dari agen versi ini yang dipasang lewat
-      `Setup.exe` (bukan dijalankan dari folder build), dilampirkan log agen dan `velopack_GamaPrintAgent.log`:
+      `Setup.exe` (bukan dijalankan dari folder build), dilampirkan log agen dan `velopack_GamaPrintAgent.log`.
+      Kecuali disebut lain, agen dinyalakan **tanpa jendela** (masuk Windows lagi, atau exe agen dengan `--autostart`),
+      karena selama jendela GamaPOS terbuka tidak ada yang terpasang:
       - baris `Update: memasang … (Startup)` dan `Update: memasang … (Periodic)`, masing-masing diikuti versi baru yang
         menyala — bukti agen versi ini masih bisa memperbarui diri lewat kedua pemicu;
-      - sekali dinyalakan lewat ikon Start/Desktop (peluncur Velopack) dengan paket terunduh: terpasang tepat satu kali;
+      - dinyalakan lewat ikon Start/Desktop dengan paket terunduh: jendela terbuka, paket TIDAK terpasang, log memuat
+        `belum dipasang (Startup): WindowOpenedAtStartup`; sesudah jendela ditutup dan agen menganggur 10 menit terpasang
+        tepat satu kali (`memasang … (Periodic)`);
+      - dinyalakan tanpa jendela dengan paket terunduh: `memasang … (Startup)`, tepat satu kali;
       - program kedua dari folder `current` hidup: tidak terpasang, dan log menyebut nama exe-nya (bukti daftar proses
         terbaca pada agen terpasang);
       - jalur GitHub Releases dengan kode baru: paket uji `test-package-github-path-*` (README §CI) dipasang tanpa
@@ -168,7 +200,7 @@ pembaruan.
         `test-package-next-*`; sesudah baris `terunduh`, agen dimatikan lewat menu Keluar, lalu berkas `.nupkg` di
         `packages\` dirusak di tengahnya (daftar isi zip tetap utuh, isinya tidak):
         `$p=(Get-ChildItem "$env:LOCALAPPDATA\GamaPrintAgent\packages\*-full.nupkg")[0].FullName; $b=[IO.File]::ReadAllBytes($p); $m=[int]($b.Length/2); for($i=0;$i -lt 65536;$i++){$b[$m+$i]=0}; [IO.File]::WriteAllBytes($p,$b)`,
-        lalu agen dinyalakan lewat ikon. Yang harus terlihat: `Update: memasang … (Startup)`; di catatan Velopack
+        lalu agen dinyalakan tanpa jendela. Yang harus terlihat: `Update: memasang … (Startup)`; di catatan Velopack
         `Deleting package … to prevent update loop`; agen menyala lagi di versi lama dengan baris
         `Update: pemasangan <versi> GAGAL (versi terpasang tetap …)`; ±15 detik kemudian `… tidak diunduh lagi sampai agen
         dinyalakan berikutnya`; folder `packages\` tetap tanpa paket itu, dan selama 30 menit agen dibiarkan menganggur
@@ -198,7 +230,24 @@ pembaruan.
         kedua batas lima menit itu tercetak; sesudah baris itu `packages\.velopack_lock` bisa dibuka sendirian
         (kunci lepas); sesudah agen dinyalakan lagi dengan sumber uji yang utuh, paket terunduh dan terpasang;
       - unduhan lambat yang mengalir (P-1209): sumber uji mencicil paket dengan jeda di bawah lima menit tetapi lama
-        seluruhnya di atas lima menit: paket terunduh utuh, tanpa baris `berhenti`.
+        seluruhnya di atas lima menit: paket terunduh utuh, tanpa baris `berhenti`;
+      - rilis yang ditarik selagi versi lain ditawarkan (P-1217): agen `X.Y.Z-test.N.1` terpasang, sumber uji menyajikan
+        `X.Y.Z-test.N.2`; agen dimatikan, paket penuh bernomor lebih tinggi (CI `test_version=X.Y.Z`) ditaruh di
+        `packages\`, lalu ikon diklik (jendela terbuka, jadi pemasangan tertahan). ±15 detik kemudian: `Update: X.Y.Z tidak lagi ditawarkan
+        sumber pembaruan — paket terunduh dibuang, tidak dipasang`, berkasnya hilang dari `packages\`, lalu
+        `X.Y.Z-test.N.2` terunduh dan itulah yang terpasang.
+- [ ] **Bukti mesin uji untuk jendela GamaPOS** (wajib untuk rilis yang menyentuh `src/PosWindow`, `SharedInstall.vb`, kait
+      Velopack di `Program.Main`, `AutoStart.vb`, atau versi Velopack). Berkas setelan uji (`start_url` staging) ditaruh
+      SEBELUM `Setup.exe`; tidak pernah masuk ke toko di produksi. Dilampirkan potret layar, log jendela, log agen, dan
+      `velopack_GamaPrintAgent.log`:
+      - `Setup.exe` dijalankan di atas pemasangan yang kasirnya sedang masuk (jendela terbuka, lalu sekali lagi jendela
+        ditutup): sesudahnya kasir masih masuk, dan catatan Velopack pada jam itu tidak memuat `--veloapp-uninstall`;
+      - aplikasi dicopot selagi jendela terbuka: `%LOCALAPPDATA%\GamaPOS\window` dan nilai Run `GamaPrintAgent` tidak ada lagi;
+      - layar penuh dari jendela yang diperbesar dan dari jendela biasa: taskbar tertutup; Esc mengembalikan keadaan semula;
+      - klik kanan di kolom isian, teks yang disorot, tautan, gambar, dan tempat kosong;
+      - tulisan kotak unduhan, dialog cetak, tombol pilih berkas, dan menu klik kanan berbahasa Indonesia;
+      - agen mati lalu `GamaPOS.exe` dijalankan langsung: agen menyala, tepat satu, dan nota tercetak; "Keluar" dari ikon
+        dekat jam selagi jendela terbuka: agen tetap mati.
 - [ ] **Bukti mesin uji untuk pemetaan printer yang bertahan** (DA-45; wajib untuk rilis yang menyentuh `ConfigBackup.vb`,
       penulisan `printers.json` di `Printers.vb`, `AppPaths.ConfigPath`/`ConfigBackupPath`, urutan awal `Program.Main`,
       atau versi Velopack). CI hanya meniru folder data yang kehilangan `printers.json` (smoke langkah 17); `Setup.exe`
@@ -245,5 +294,9 @@ pembaruan.
       harga terbaca dan koma atau titik pemisah ribuannya utuh (tepi putih QR bisa menimpa ekor koma,
       `printer-v1-formatting.md` bagian label). Hasil dan fotonya dicatat di baris jurnal dan di
       `printer-v1-formatting.md` bagian label. Tanpa butir ini rilis tidak dipromosikan.
+- [ ] **Installer yang dibekukan** (sesudah promosi; DA-39 papan `board-desktop-app`): `Setup.exe` rilis yang dipromosikan,
+      byte yang sama, diunggah PEMILIK ke bucket `installers.gamapos.id` dengan nama berversi (mis.
+      `GamaPOS-Setup-X.Y.Z.exe`). Objek tidak pernah ditimpa; SHA-256-nya dicatat di jurnal dan harus sama dengan berkas di
+      GitHub Release. Pembaruan tetap lewat GitHub Releases.
 - [ ] Hapus pre-release lama yang menumpuk (feed Velopack membaca 10 rilis terakhir).
 - [ ] Baris jurnal ditutup dengan tanggal promosi.

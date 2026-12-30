@@ -121,27 +121,75 @@ Module Program
         ' dinyalakan DIMATIKAN. Bawaannya menyala dan berjalan di sini — SEBELUM pemeriksaan agen kedua —
         ' sehingga exe agen mana pun yang dinyalakan memasang paket terunduh dan Update.exe mematikan
         ' semua program dari folder pemasangan. Pemasangan kini hanya lewat Updater.TryApplyWhenSafe.
+        Dim restartedByUpdater As Boolean = False
+        Dim firstRun As Boolean = False
         Dim lifecycle As VelopackApp = VelopackApp.Build()
         lifecycle.SetAutoApplyOnStartup(False)
-        lifecycle.OnRestarted(Sub(installed As SemanticVersion) Updater.MarkRestartedByUpdater())
+        lifecycle.OnRestarted(Sub(installed As SemanticVersion)
+                                  restartedByUpdater = True
+                                  Updater.MarkRestartedByUpdater()
+                              End Sub)
+        ' Nyala pertama sesudah installer selesai (tanda VELOPACK_FIRSTRUN): dikenali untuk DA-11.
+        lifecycle.OnFirstRun(Sub(installed As SemanticVersion) firstRun = True)
+        ' Aplikasi dicopot (Update.exe menjalankan exe ini dengan --veloapp-uninstall dan menunggu paling lama
+        ' 60 detik): catatan nyala otomatis dan folder data jendela (berisi login) dibuang; keduanya di luar
+        ' folder pemasangan, jadi Velopack tidak menghapusnya. Kait ini TIDAK dipanggil saat Setup.exe
+        ' dijalankan di atas pemasangan lama (catatan Velopack mesin uji: hanya --veloapp-install), jadi
+        ' login selamat di sana. Pemetaan printer (%APPDATA%) sengaja tidak dibuang.
+        lifecycle.OnBeforeUninstallFastCallback(Sub(installed As SemanticVersion)
+                                                    AutoStart.Disable()
+                                                    SharedInstall.RemoveWindowData(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                                                                                   TimeSpan.FromSeconds(20))
+                                                End Sub)
         lifecycle.Run()
+        If restartedByUpdater OrElse firstRun Then ShellIcons.Refresh()   ' ikon paket baru langsung tampil
+
+        ' DA-11: ikon GamaPOS menunjuk exe agen. Dinyalakan tanpa tanda (klik ikon, atau nyala pertama
+        ' sesudah installer) → exe jendela ikut dinyalakan, juga bila proses ini agen kedua. Nyala
+        ' otomatis Windows, nyala ulang sesudah pembaruan, agen yang dinyalakan jendela (DA-31), dan kait
+        ' Velopack tidak membuka jendela.
+        ' Tanpa exe jendela di folder ini (paket tanpa jendela) keputusannya selalu "tidak" dan tidak
+        ' ada yang berubah dari sebelumnya. Seluruh aturannya: WindowLaunchGate.DecideWindowLaunch.
+        Dim windowInstalled As Boolean = WindowLauncher.IsWindowInstalled()
+        Dim windowDecision As WindowLaunchDecision = WindowLaunchGate.DecideWindowLaunch(New WindowLaunchFacts With {
+            .WindowInstalled = windowInstalled,
+            .CommandLineArgs = Environment.GetCommandLineArgs(),
+            .RestartedByUpdater = restartedByUpdater,
+            .FirstRun = firstRun})
 
         ' Single-instance (per sesi user): cegah dua agent rebutan port 9111 + file log.
         Dim createdNew As Boolean = False
-        _instanceMutex = New Mutex(True, "GamaPrintAgent_SingleInstance_9111", createdNew)
-        If Not createdNew Then Return   ' sudah ada instance → keluar diam-diam (dan tidak pernah memasang pembaruan)
+        _instanceMutex = New Mutex(True, SharedInstall.AgentInstanceMutexName, createdNew)
+        If Not createdNew Then
+            ' Sudah ada agen: proses ini tidak pernah memasang pembaruan dan tidak menulis ke log agen
+            ' (berkasnya dipegang agen pertama). Yang dikerjakannya hanya membuka jendela bila ia
+            ' dinyalakan klik ikon (DA-11), lalu keluar. Bila jendela tidak bisa dinyalakan, satu baris
+            ' ditulis ke berkas tersendiri (WindowLauncher.LaunchFromSecondInstance) supaya ikon yang
+            ' "tidak membuka apa-apa" meninggalkan jejak.
+            If WindowLaunchGate.ShouldOpenWindow(windowDecision) Then WindowLauncher.LaunchFromSecondInstance()
+            Return
+        End If
 
         AppPaths.SetupLogging()   ' Console.WriteLine → file log (WinExe tak punya jendela console)
+        If windowInstalled Then Console.WriteLine(DateTime.Now.ToString("HH:mm:ss") & " Window: " & windowDecision.ToString())
 
-        ' DA-04 (c): agen pertama baru menyala dan belum melayani apa pun → paket yang sudah terunduh
-        ' dipasang SEKARANG bila syaratnya terpenuhi (tanpa menunggu 10 menit). Bila memasang, proses
-        ' berakhir di dalam panggilan ini dan Velopack menyalakan versi baru.
         Updater.MarkPrimaryInstance()
         ' Satu-satunya argumen baris perintah yang dibaca agen: versi yang dititipkan proses sebelumnya
         ' saat menyerahkan pemasangan ke Velopack ("--update-attempted=<versi>"). Dibaca sesudah kunci
         ' agen tunggal, jadi agen kedua dan agen yang dinyalakan tanpa argumen berperilaku seperti dulu.
         Updater.NoteCommandLine(Environment.GetCommandLineArgs())
-        Updater.TryApplyWhenSafe(UpdateApplyTrigger.Startup)
+
+        ' DA-11 + DA-04 (c), SATU panggilan dengan urutan yang teruji (UpdateApplyRequest.RunPrimaryStartup,
+        ' ci/SchemaGateTests): jendela dinyalakan lebih dulu bila keputusannya "buka"; hasilnya dibawa
+        ' sebagai fakta syarat pasang; baru sesudah itu pintu pasang ditanya. Agen yang berhasil menyalakan
+        ' jendela TIDAK memasang pada nyala ini (jawabannya WindowOpenedAtStartup, tanpa membaca daftar
+        ' proses dan tanpa menunggu 3 detik) — paket terunduh menunggu, bukan terpasang pada klik ikon itu
+        ' dan menutup jendelanya (DA-21). Tanpa jendela (nyala otomatis Windows, paket tanpa jendela): agen
+        ' pertama yang baru menyala memasang paket terunduh SEKARANG bila syaratnya terpenuhi, tanpa
+        ' menunggu 10 menit; proses lalu berakhir di dalam panggilan ini dan Velopack menyalakan versi baru.
+        ' Jangan memanggil pintu pasang atau menyalakan jendela di luar panggilan ini: permintaan pasang
+        ' saat menyala memang tidak bisa dibuat dari sini.
+        UpdateApplyRequest.RunPrimaryStartup(windowDecision, AddressOf WindowLauncher.Launch, AddressOf Updater.TryApplyWhenSafe)
 
         ' DA-45 (papan gamapos-go-2 `board-desktop-app`; P-1202): Setup.exe yang dijalankan di atas agen
         ' terpasang mengosongkan %LOCALAPPDATA%\GamaPrintAgent, termasuk printers.json. Bila printers.json
@@ -153,7 +201,9 @@ Module Program
         ' printers.json (Printers.ConfigSummary) dan pendengar HTTP. Tidak pernah melempar galat.
         Printers.SyncConfigBackupAtStartup()
 
-        AutoStart.Enable()        ' daftar auto-start (HKCU Run) — agent jalan otomatis tiap login user
+        ' Daftar auto-start (HKCU Run) — agent jalan otomatis tiap login user. Dengan exe jendela di
+        ' paket, catatannya diberi tanda --autostart supaya masuk Windows tidak membuka jendela (DA-11).
+        AutoStart.Enable(windowInstalled)
         RecipeCatalog.Load()      ' PR-12: benih → salinan terakhir-berhasil; server disegarkan oleh timer tray
         Application.EnableVisualStyles()
         Application.SetCompatibleTextRenderingDefault(False)

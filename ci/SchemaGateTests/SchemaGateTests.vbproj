@@ -36,5 +36,8 @@
     <!-- P-1226: format tanggal label barang (murni) + kelas payload v1 untuk uji baca `priceChangedOn`. -->
     <Compile Include="../../src/SpikeTransport/QrLabelFormat.vb" Link="QrLabelFormat.vb" />
     <Compile Include="../../src/SpikeTransport/Models.vb" Link="Models.vb" />
+    <Compile Include="../../src/SpikeTransport/WindowLaunchGate.vb" Link="WindowLaunchGate.vb" />
+    <Compile Include="../../src/SpikeTransport/SharedInstall.vb" Link="SharedInstall.vb" />
+    <Compile Include="../../src/PosWindow/WindowRules.vb" Link="WindowRules.vb" />
   </ItemGroup>
 </Project>

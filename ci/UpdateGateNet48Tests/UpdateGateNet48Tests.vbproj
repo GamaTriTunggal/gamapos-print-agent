@@ -23,5 +23,12 @@
     <Compile Include="../SchemaGateTests/DownloadGuardTests.vb" Link="DownloadGuardTests.vb" />
     <Compile Include="../../src/SpikeTransport/DownloadGuard.vb" Link="DownloadGuard.vb" />
     <Compile Include="../../src/SpikeTransport/StallAwareDownloader.vb" Link="StallAwareDownloader.vb" />
+    <!-- Tahap 2 papan desktop-app: keputusan "buka jendela" milik agen (DA-11) dan aturan jendela
+         GamaPOS (alamat, tautan, izin, setelan uji), juga diuji di runtime tempat keduanya berjalan. -->
+    <Compile Include="../SchemaGateTests/WindowLaunchTests.vb" Link="WindowLaunchTests.vb" />
+    <Compile Include="../SchemaGateTests/WindowRulesTests.vb" Link="WindowRulesTests.vb" />
+    <Compile Include="../../src/SpikeTransport/WindowLaunchGate.vb" Link="WindowLaunchGate.vb" />
+    <Compile Include="../../src/SpikeTransport/SharedInstall.vb" Link="SharedInstall.vb" />
+    <Compile Include="../../src/PosWindow/WindowRules.vb" Link="WindowRules.vb" />
   </ItemGroup>
 </Project>

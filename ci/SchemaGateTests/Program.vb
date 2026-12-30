@@ -113,6 +113,8 @@ Module Program
         ConfigBackupTests.Run()
         DownloadGuardTests.Run()
         QrLabelFormatTests.Run(args(0))
+        WindowLaunchTests.Run()
+        WindowRulesTests.Run()
         If args.Length >= 2 Then CheckGoReceivableV2(args(1))
         If args.Length >= 3 Then CheckGoSaleV2(args(2))
         If args.Length = 4 Then CheckGoReturnV2(args(3))
