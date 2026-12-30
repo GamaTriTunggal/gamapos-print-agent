@@ -402,9 +402,10 @@ aplikasi dicopot. Selama berkas itu ada, judul jendela bertanda "uji" dan menyeb
 - Bila proses browser utama WebView2 mati, jendela pulih sendiri dan kasir tetap masuk, tetapi troli kosong (terlihat di
   mesin uji 30 Des 2026; dibiarkan atas putusan pemilik 30 Des 2026). Bila hanya proses halaman yang mati, troli tetap.
 - Yang belum terbukti berjalan (kodenya ada, belum ada uji yang memaksanya):
-  - **Baru di 1.8.0, belum pernah berjalan di mesin uji** (ceklisnya di `docs/RELEASE.md`; butir ini dihapus saat buktinya
-    ada): login yang selamat dari `Setup.exe`, kait copot selagi jendela terbuka, layar penuh, menu klik kanan, tampilan
-    browser berbahasa Indonesia, dan agen yang dinyalakan jendela.
+  - **Baru di 1.8.0.** Terbukti di mesin uji 30 Des 2026 (paket uji run 76): login dan pilihan printer selamat dari
+    `Setup.exe` selagi jendela terbuka, kait copot selagi jendela terbuka, layar penuh, menu klik kanan, dan tombol pilih
+    berkas berbahasa Indonesia; agen yang dinyalakan jendela terbukti di CI. Belum dilihat: kotak unduhan dan dialog cetak
+    berbahasa Indonesia, dan ikon Desktop yang langsung hijau sesudah pembaruan (`ShellIcons.Refresh`).
   - **Pesan "Coba lagi" yang tidak menumpuk** (`PosForm.AskRetry`, penjaga `_askingRetry`): butuh dua kabar gagal
     selagi satu pesan tampil, yaitu kabar ganda `ProcessFailed` saat jatah pemulihan habis. Tidak ada cara memaksa
     kabar ganda itu di runner, dan kegagalan buatan tidak melewatinya. Membuang penjaganya tidak memerahkan uji mana pun.

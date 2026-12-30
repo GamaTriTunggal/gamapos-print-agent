@@ -142,6 +142,7 @@ Module Program
                                                                                    TimeSpan.FromSeconds(20))
                                                 End Sub)
         lifecycle.Run()
+        If restartedByUpdater OrElse firstRun Then ShellIcons.Refresh()   ' ikon paket baru langsung tampil
 
         ' DA-11: ikon GamaPOS menunjuk exe agen. Dinyalakan tanpa tanda (klik ikon, atau nyala pertama
         ' sesudah installer) → exe jendela ikut dinyalakan, juga bila proses ini agen kedua. Nyala
