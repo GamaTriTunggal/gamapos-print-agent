@@ -60,11 +60,15 @@ pembaruan.
 - Sesudah 1.7.0 terbukti baik di armada, cabang itu dihapus; nomor 1.7.1 tetap bebas dipakai rilis berikutnya selama
   belum pernah diterbitkan.
 
-**Jalan mundur 1.8.0 (BELUM disiapkan; wajib siap sebelum 1.8.0 dipromosikan).** Sama caranya: menerbitkan 1.8.1 yang
-berisi kode 1.7.0.
+**Jalan mundur 1.8.0 (disiapkan 31 Des 2026, sebelum 1.8.0 dipromosikan).** Sama caranya: menerbitkan 1.8.1 yang berisi
+kode 1.7.0.
 
-- Cabangnya **belum dibuat**. Isinya nanti: tag `v1.7.0` + `<Version>` 1.8.1 (`pack.ps1` milik 1.7.0, tanpa jendela).
-  Dibangun, lulus `SchemaGateTests`, dan didorong ke GitHub dengan izin pemilik; perintah rilisnya ditulis di jurnal.
+- Cabang `rollback-1.8.1-old-code`, commit `2f4ad3a` di GitHub (izin pemilik 31 Des 2026). Isinya: tag `v1.7.0` +
+  `<Version>` 1.8.1 (`pack.ps1` milik 1.7.0, tanpa jendela). Bukti di laptop, .NET SDK 8: build Release net48 0 peringatan
+  0 galat; `SchemaGateTests` lulus pada 5 dari 6 putaran. Yang gagal adalah klien uji («Broken pipe» pada kasus isi terlalu
+  besar, 413), uji lama milik 1.7.0. Tidak dirilis.
+- Langkah (tiap langkah izin pemilik): `gh workflow run release -f version=1.8.1 --ref rollback-1.8.1-old-code` → periksa 6
+  aset + SHA-256 → hapus centang pre-release.
 - Akibatnya di komputer toko: jendela GamaPOS hilang, ikon berganti nama lagi menjadi "Gama Print Agent" dan hanya
   menyalakan agen; toko kembali memakai GamaPOS di browser. Pemetaan printer tetap (format `printers.json` tidak berubah).
 - Kode 1.7.0 tidak mengenal folder `%LOCALAPPDATA%\GamaPOS\window\` dan tidak punya kait copot: login jendela dan nilai Run
