@@ -620,17 +620,15 @@ label invoice.
   dari payload dikunci `ci/SchemaGateTests/QrLabelFormatTests.vb`. Run Windows
   pertamanya hijau: CI run 52496543441 (commit `8aa6f52`, 29 Desember 2026);
   angka terukurnya ada di tabel "Letak terukur" di atas.
-- **BELUM ada: cetakan di printer label.** Tidak ada bukti kertas untuk
-  susunan baru ini, dan dokumen ini juga tidak memuat bukti kertas untuk
-  susunan lama. Yang belum terbukti: stiker 40 × 30 mm benar-benar terpilih
-  di driver, tanggal tidak terpotong di tepi bawah (sisa ±1,8 mm di gambar), QR terbaca
-  pemindai toko dengan tanggal ±1 kotak QR di bawahnya, koma harga utuh, dan
-  huruf 12 pt terbaca mata. **Cetakan di printer label sasaran adalah gerbang
-  sebelum 1.7.0 DIPROMOSIKAN** (ceklis `RELEASE.md` bagian "Promosi";
-  dikerjakan pada pre-release di komputer toko pemilik); uji bitmap dan build tidak menggantikannya. Bila tanggal
-  terpotong, letaknya diubah lagi (mis. huruf tanggal 11 pt) dan dibuktikan
-  kertas lagi; jarak QR ke tanggal hanya beberapa satuan, jadi menaikkan `y`
-  tanggal hampir tidak punya ruang.
+- **Cetakan di printer label: ADA, satu label, 30 Desember 2026 ±09.06**
+  (Vin Jaya, agen 1.7.0, stiker 40 × 30 mm, foto dan keterangan pemilik):
+  `60,000`, QR, `23/12/2026`. Tanggal tidak terpotong di tepi bawah, koma
+  harga utuh, tidak ada tulisan kode barang, dan QR terbaca pemindai di
+  Kasir. Belum dibuktikan di kertas: printer label merek lain, harga 9 huruf
+  ke atas, dan label tanpa tanggal. Bila di printer lain tanggal terpotong,
+  letaknya diubah lagi (mis. huruf tanggal 11 pt) dan dibuktikan kertas lagi;
+  jarak QR ke tanggal hanya beberapa satuan, jadi menaikkan `y` tanggal
+  hampir tidak punya ruang.
 
 Angka koordinat GDI tersebut tidak boleh dibaca sebagai milimeter. Ukuran
 bitmap bukan jaminan ukuran QR fisik 70 mm atau 70 unit kertas. Layout saat
