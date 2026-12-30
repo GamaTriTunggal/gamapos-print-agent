@@ -26,8 +26,10 @@ Module AutoStart
     Public Sub Enable(Optional windowInstalled As Boolean = False)
         Try
             Dim command As String = WindowLaunchGate.AutoStartCommand(Application.ExecutablePath, windowInstalled)
-            Using k = Registry.CurrentUser.OpenSubKey(RunSubKey, writable:=True)
-                If k IsNot Nothing Then k.SetValue(ValueName, command)
+            ' CreateSubKey, bukan OpenSubKey: pada akun Windows yang belum punya kunci Run, agen dulu
+            ' diam-diam tidak pernah terdaftar. Kunci yang sudah ada hanya dibuka, isinya tetap.
+            Using k = Registry.CurrentUser.CreateSubKey(RunSubKey)
+                k.SetValue(ValueName, command)
             End Using
         Catch
             ' gagal daftar auto-start tak boleh menggagalkan agent

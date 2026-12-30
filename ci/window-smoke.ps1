@@ -555,7 +555,9 @@ try {
     # sana, jendela dimatikan paksa dan proses WebView2-nya TIDAK dimatikan atau ditunggu di sini: kait
     # sendiri yang harus menunggu sampai folder datanya bisa dihapus (SharedInstall.RemoveWindowData).
     $runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
-    if ((Get-ItemProperty $runKey -ErrorAction SilentlyContinue).GamaPrintAgent -notlike '*--autostart') { Fail "catatan nyala otomatis agen tidak ada atau tanpa --autostart sebelum kait copot" }
+    $runValue = (Get-ItemProperty $runKey -ErrorAction SilentlyContinue).GamaPrintAgent
+    if ($runValue -like '*--autostart') { Ok "catatan nyala otomatis tertulis dengan --autostart" }
+    else { Fail "catatan nyala otomatis sebelum kait copot: '$runValue' (kunci Run ada: $(Test-Path $runKey)); seharusnya berakhiran --autostart" }
     if (-not (Test-Path $userData)) { Fail "folder data jendela tidak ada sebelum kait copot" }
     if (-not $paired.HasExited) { $paired.Kill(); [void]$paired.WaitForExit(10000) }
     $hook = Start-Process -FilePath $agentExe -ArgumentList "--veloapp-uninstall", "1.0.0" -PassThru
