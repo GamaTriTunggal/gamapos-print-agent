@@ -4,8 +4,8 @@
 ' Semua KEPUTUSAN (alamat, tautan, izin, pemulihan) ada di WindowRules.vb dan teruji tanpa jendela;
 ' berkas ini hanya menyambungkan keputusan itu ke kejadian WebView2.
 '
-' Yang dibiarkan bawaan WebView2 (diputuskan sesudah uji, DA-18): unduhan, dialog cetak browser,
-' Layar penuh, menu klik kanan, dan navigasi di dalam bingkai (halaman bayar Midtrans, DA-17).
+' Yang dibiarkan bawaan WebView2: unduhan, dialog cetak browser, zoom, dan navigasi di dalam bingkai
+' (halaman bayar Midtrans, DA-17).
 Option Strict On
 Option Explicit On
 
@@ -56,6 +56,9 @@ Friend NotInheritable Class PosForm
     ' pesan kedua di atasnya (satu kematian proses browser bisa datang sebagai beberapa kabar).
     Private _askingRetry As Boolean = False
 
+    ' Letak dan keadaan jendela sebelum layar penuh; Nothing = tidak sedang layar penuh (DA-18).
+    Private _beforeFullScreen As NativeMethods.WINDOWPLACEMENT? = Nothing
+
     Friend Sub New(context As WindowContext, startAddress As String, isMain As Boolean)
         _context = context
         _startAddress = startAddress
@@ -98,6 +101,7 @@ Friend NotInheritable Class PosForm
         _pendingAddress = address
         UpdateTitle()
         Dim failed As Boolean = False
+        LeaveFullScreen()
         Try
             DisposeView()
             Dim view As New WebView2() With {.Dock = DockStyle.Fill}
@@ -188,7 +192,7 @@ Friend NotInheritable Class PosForm
         Apply("AreBrowserAcceleratorKeysEnabled", Sub() settings.AreBrowserAcceleratorKeysEnabled = False)
         ' Usap kiri/kanan di layar sentuh = mundur/maju di riwayat (bawaan WebView2 menyala): dimatikan,
         ' supaya halaman Kasir tidak tertinggal karena usapan. Menggulir halaman tidak terpengaruh.
-        ' Zoom (Ctrl+roda tetikus, cubit) SENGAJA masih bawaan: diputuskan sesudah uji DA-12 / DA-18.
+        ' Zoom (Ctrl+roda tetikus, cubit) dibiarkan bawaan.
         Apply("IsSwipeNavigationEnabled", Sub() settings.IsSwipeNavigationEnabled = False)
         ' Isi otomatis formulir dan simpan sandi mati: komputer kasir dipakai bergantian.
         Apply("IsGeneralAutofillEnabled", Sub() settings.IsGeneralAutofillEnabled = False)
@@ -206,6 +210,10 @@ Friend NotInheritable Class PosForm
         AddHandler core.NavigationCompleted, AddressOf OnNavigationCompleted
         AddHandler core.SourceChanged, AddressOf OnSourceChanged
         AddHandler core.DocumentTitleChanged, AddressOf OnDocumentTitleChanged
+        ' Dua kejadian yang lahir sesudah WebView2 pertama: Runtime lama yang tidak mengenalnya tidak boleh
+        ' menggagalkan jendela.
+        Apply("ContainsFullScreenElementChanged", Sub() AddHandler core.ContainsFullScreenElementChanged, AddressOf OnFullScreenElementChanged)
+        Apply("ContextMenuRequested", Sub() AddHandler core.ContextMenuRequested, AddressOf OnContextMenuRequested)
 
         If devTools AndAlso _isMain Then Apply("OpenDevToolsWindow", Sub() core.OpenDevToolsWindow())
     End Sub
@@ -264,6 +272,61 @@ Friend NotInheritable Class PosForm
         End Try
     End Sub
 
+    ' ---------------------------------------------------------------- menu klik kanan (DA-18)
+
+    ' Menu bawaan WebView2 disaring (WindowRules.KeepContextMenuItem); tanpa butir tersisa = tanpa menu.
+    Private Sub OnContextMenuRequested(sender As Object, e As CoreWebView2ContextMenuRequestedEventArgs)
+        Try
+            Dim target As CoreWebView2ContextMenuTarget = e.ContextMenuTarget
+            Dim items As IList(Of CoreWebView2ContextMenuItem) = e.MenuItems
+            For index As Integer = items.Count - 1 To 0 Step -1
+                If Not WindowRules.KeepContextMenuItem(items(index).Name, target.IsEditable, target.HasSelection) Then items.RemoveAt(index)
+            Next
+            If items.Count = 0 Then e.Handled = True
+        Catch ex As Exception
+            WindowLog.WriteError("menu klik kanan tidak bisa disaring", ex)
+            e.Handled = True
+        End Try
+    End Sub
+
+    ' ---------------------------------------------------------------- layar penuh (DA-18)
+
+    Private Sub OnFullScreenElementChanged(sender As Object, e As Object)
+        SyncFullScreen()
+    End Sub
+
+    ' Jendela mengikuti halaman: halaman meminta layar penuh (tombol "Layar penuh") → jendela tanpa
+    ' bingkai seluas layar; halaman keluar darinya (Esc, tombol) → kembali seperti semula.
+    Private Sub SyncFullScreen()
+        Dim wanted As Boolean = False
+        Try
+            If _view IsNot Nothing AndAlso _view.CoreWebView2 IsNot Nothing Then wanted = _view.CoreWebView2.ContainsFullScreenElement
+        Catch
+        End Try
+        If wanted Then EnterFullScreen() Else LeaveFullScreen()
+    End Sub
+
+    Private Sub EnterFullScreen()
+        If _beforeFullScreen.HasValue OrElse IsDisposed OrElse Not IsHandleCreated Then Return
+        Dim before As NativeMethods.WINDOWPLACEMENT? = NativeMethods.ReadPlacement(Handle)
+        If Not before.HasValue Then Return
+        _beforeFullScreen = before
+        Dim area As Rectangle = Screen.FromHandle(Handle).Bounds
+        ' Keadaan "diperbesar" dilepas dulu: jendela yang diperbesar tidak menutupi taskbar.
+        WindowState = FormWindowState.Normal
+        FormBorderStyle = FormBorderStyle.None
+        Bounds = area
+    End Sub
+
+    Private Sub LeaveFullScreen()
+        If Not _beforeFullScreen.HasValue OrElse IsDisposed OrElse Not IsHandleCreated Then Return
+        Dim before As NativeMethods.WINDOWPLACEMENT = _beforeFullScreen.Value
+        _beforeFullScreen = Nothing
+        FormBorderStyle = FormBorderStyle.Sizable
+        ' Mengembalikan letak, ukuran biasa, dan keadaan diperbesar sekaligus.
+        NativeMethods.SetWindowPlacement(Handle, before)
+    End Sub
+
     ' ---------------------------------------------------------------- judul dan fokus (DA-13)
 
     Private Sub OnDocumentTitleChanged(sender As Object, e As Object)
@@ -280,8 +343,8 @@ Friend NotInheritable Class PosForm
         UpdateTitle()
     End Sub
 
-    ' Judul memuat host halaman yang SEDANG tampil di jendela ini (WindowRules.TitleHost), bukan host
-    ' alamat awal: potret layar bukti tidak boleh menyebut staging selagi halaman lain yang terlihat.
+    ' Bila berkas setelan uji ada, judul memuat host halaman yang SEDANG tampil (WindowRules.TitleHost),
+    ' bukan host alamat awal: potret layar bukti tidak boleh menyebut staging selagi halaman lain terlihat.
     Private Sub UpdateTitle()
         Text = WindowRules.BuildWindowTitle(_documentTitle, WindowRules.TitleHost(CurrentAddress(), _pendingAddress),
                                            _context.Settings.Present, _context.Start.OverrideResult)
@@ -292,6 +355,8 @@ Friend NotInheritable Class PosForm
         Dim address As String = CurrentAddress()
         If success AndAlso WindowRules.IsAllowedTopLevel(address) Then _lastAddress = address
         UpdateTitle()
+        ' Halaman yang dimuat ulang sesudah prosesnya mati tidak lagi layar penuh.
+        SyncFullScreen()
         FocusView()
         Dim status As String = ""
         If Not success Then

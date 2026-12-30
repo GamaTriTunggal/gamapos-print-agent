@@ -76,7 +76,7 @@ Module StatusModelTests
 
         ' Keadaan pembaruan.
         For Each scenario In {
-            (State:=UpdateState.Staged, Text:="Versi 1.4.1 siap; dipasang otomatis saat agen tidak dipakai 10 menit."),
+            (State:=UpdateState.Staged, Text:="Versi 1.4.1 siap; dipasang otomatis sesudah GamaPOS ditutup dan 10 menit tanpa cetak."),
             (State:=UpdateState.NotInstalled, Text:="Tidak tersedia (bukan instalasi resmi)"),
             (State:=UpdateState.CheckFailed, Text:="Belum dapat diperiksa; dicoba lagi otomatis"),
             (State:=UpdateState.NotChecked, Text:="Belum diperiksa")}

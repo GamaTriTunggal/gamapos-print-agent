@@ -27,7 +27,7 @@
 '     pasang, atau gagal menyalakan exe agen, agen tidak dinyalakan ulang sama sekali (docs/RELEASE.md).
 '   - CheckForUpdatesAsync mengembalikan Nothing bila versi tertinggi di sumber TIDAK di atas versi
 '     terpasang, tanpa melihat folder `packages`. Paket terunduh yang rilisnya sudah ditarik tetap
-'     dilaporkan UpdatePendingRestart; membuangnya adalah pekerjaan agen (DiscardPendingNotOffered).
+'     dilaporkan UpdatePendingRestart; membuangnya adalah pekerjaan agen (DiscardWithdrawnPackages).
 '   - DownloadUpdatesAsync langsung kembali bila berkas paket bernama sama SUDAH ADA di `packages`, tanpa
 '     memeriksa isinya; UpdatePendingRestart melewati berkas yang tidak bisa dibuka. Berkas yang rusak
 '     (listrik padam sesaat sesudah unduhan selesai) karena itu diperiksa dan dibuang agen sebelum unduhan
@@ -93,11 +93,11 @@ Module Updater
     ' disimpan ke berkas, supaya percobaan berikutnya terjadi saat agen dinyalakan lagi.
     Private _failedApplyVersion As String = ""
 
-    ' Paling banyak sekian paket dibuang dalam satu pemeriksaan (DiscardPendingNotOffered).
+    ' Paling banyak sekian paket dibuang dalam satu pemeriksaan (DiscardWithdrawnPackages).
     Private Const MaxDiscardRounds As Integer = 8
 
     ' Versi terunduh yang pada pemeriksaan terakhir tidak ditawarkan sumber pembaruan dan berkasnya
-    ' belum berhasil dibuang (DiscardPendingNotOffered).
+    ' belum berhasil dibuang (DiscardWithdrawnPackages).
     Private _withdrawnVersion As String = ""
 
     ' Semua baris log pembaruan lewat sini: jam + "Update: " (log agen sendiri tidak berjam per baris;
@@ -194,16 +194,16 @@ Module Updater
 
             Dim info As UpdateInfo = Await mgr.CheckForUpdatesAsync()
             _checkedAt = DateTime.Now
-            If info Is Nothing Then   ' sumber tidak menawarkan versi di atas versi terpasang
+            offered = OfferedVersionText(info)   ' "" = sumber tidak menawarkan versi di atas versi terpasang
+            ' Sebelum unduhan, supaya paket versi lain tidak tersisa bila unduhannya gagal (P-1217).
+            If info Is Nothing OrElse offered <> "" Then DiscardWithdrawnPackages(mgr, offered)
+            If info Is Nothing Then
                 _state = UpdateState.UpToDate
-                DiscardPendingNotOffered(mgr)
                 Return Nothing
             End If
-            _withdrawnVersion = ""
 
             ' Versi yang pemasangannya gagal di proses ini tidak diunduh lagi: Velopack mungkin sudah
             ' menghapus paketnya, dan unduhan ulang hanya berujung pada percobaan pasang yang sama.
-            offered = OfferedVersionText(info)
             If Not ShouldDownloadOffered(offered, _failedApplyVersion) Then
                 _pendingVersion = PendingVersionText(mgr.UpdatePendingRestart)
                 ' Tidak ada teks jendela Status untuk keadaan ini; yang paling dekat: "dicoba lagi otomatis".
@@ -216,8 +216,8 @@ Module Updater
             End If
 
             Dim before As String = _pendingVersion
-            ' Bila versi yang ditawarkan berbeda dari paket yang sudah terunduh, Velopack mengunduh yang
-            ' ditawarkan dan membuang paket lain dari folder `packages` (CleanPackagesExcept).
+            ' Sesudah unduhan selesai Velopack juga membuang paket lain dari folder `packages`
+            ' (CleanPackagesExcept).
             ' P-1208: berkas paket versi ini yang sudah ada tetapi rusak dibuang dulu; kalau tidak,
             ' Velopack melewati unduhan dan versi ini tidak pernah terpasang.
             Await DiscardUnusableExistingPackage(mgr, info, offered)
@@ -234,7 +234,7 @@ Module Updater
             End If
             If _pendingVersion = "" OrElse _pendingVersion = before Then Return Nothing
             WriteLog(_pendingVersion & " terunduh — menunggu saat aman untuk dipasang")
-            Return "Update " & _pendingVersion & " siap — dipasang saat agent menganggur."
+            Return "Update " & _pendingVersion & " siap — dipasang sesudah GamaPOS ditutup."
         Catch ex As DownloadStalledException
             ' P-1209: sambungan berhenti mengirim. Unduhan sudah diakhiri dan kunci folder `packages` lepas;
             ' pemeriksaan berikutnya mengunduh dari awal.
@@ -317,32 +317,33 @@ Module Updater
         End Try
     End Function
 
-    ' Pemeriksaan ke sumber BERHASIL dan sumber tidak menawarkan versi di atas versi terpasang, padahal
-    ' ada paket terunduh yang lebih baru: rilisnya sudah ditarik (ditandai pre-release lagi / dihapus),
-    ' atau sumbernya berganti. Paket itu dibuang supaya tidak terpasang belakangan — sejak DA-04 jarak
+    ' Pemeriksaan ke sumber BERHASIL, dan paket terunduh yang menunggu bukan versi yang ditawarkan sumber
+    ' (`offered`; "" = sumber tidak menawarkan apa pun di atas versi terpasang): rilisnya sudah ditarik
+    ' (ditandai pre-release lagi / dihapus), digantikan versi lain, atau sumbernya berganti
+    ' (UpdateGate.IsWithdrawnPackage, P-1217). Paket itu dibuang supaya tidak terpasang belakangan — sejak DA-04 jarak
     ' terunduh ke terpasang bisa berjam-jam. Bila berkasnya tidak bisa dibuang, versinya ditahan lewat
     ' syarat pasang (WithdrawnBySource) selama proses ini hidup. Pemeriksaan yang GAGAL (tanpa jaringan)
     ' tidak sampai ke sini. Bila rilisnya ditawarkan lagi, pemeriksaan berikutnya mengunduhnya ulang.
     ' Batasnya: agen yang dinyalakan lagi SEBELUM pemeriksaan berikutnya tetap memasang paket itu saat
     ' menyala (docs/RELEASE.md).
-    Private Sub DiscardPendingNotOffered(mgr As UpdateManager)
+    Private Sub DiscardWithdrawnPackages(mgr As UpdateManager, offered As String)
         Try
-            ' Diulang selama Velopack masih melihat paket di atas versi terpasang: bila `packages` berisi
+            ' Diulang selama Velopack masih melihat paket yang ditarik: bila `packages` berisi
             ' lebih dari satu (pembersihan Velopack pernah gagal), membuang yang tertinggi saja membuat
             ' yang di bawahnya menjadi "paket menunggu" dan terpasang.
             Dim discarded As New List(Of String)()
             For attempt As Integer = 1 To MaxDiscardRounds
                 Dim pending As VelopackAsset = mgr.UpdatePendingRestart
-                If pending Is Nothing Then Exit For
                 Dim versionText As String = PendingVersionText(pending)
+                If Not IsWithdrawnPackage(versionText, offered) Then Exit For
                 ' Ditahan dulu; dilepas di bawah hanya bila berkasnya terbukti terbuang.
                 _withdrawnVersion = versionText
                 If Not TryDeletePackage(mgr, pending, versionText) Then Exit For
                 discarded.Add(versionText)
             Next
-            ' Apa pun yang masih menunggu sesudah ini tidak ditawarkan sumber: ditahan lewat syarat pasang.
+            ' Paket yang ditarik dan masih menunggu sesudah ini ditahan lewat syarat pasang.
             _pendingVersion = PendingVersionText(mgr.UpdatePendingRestart)
-            _withdrawnVersion = _pendingVersion
+            _withdrawnVersion = If(IsWithdrawnPackage(_pendingVersion, offered), _pendingVersion, "")
             If discarded.Count > 0 Then
                 WriteLog(String.Join(", ", discarded) & " tidak lagi ditawarkan sumber pembaruan — paket terunduh dibuang, tidak dipasang")
             End If

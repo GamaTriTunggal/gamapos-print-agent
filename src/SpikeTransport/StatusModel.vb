@@ -153,7 +153,7 @@ Module StatusModel
     Friend Function UpdateText(s As StatusSnapshot) As String
         Select Case s.Update
             Case UpdateState.Staged
-                Return "Versi " & s.StagedVersion & " siap; dipasang otomatis saat agen tidak dipakai 10 menit."
+                Return "Versi " & s.StagedVersion & " siap; dipasang otomatis sesudah GamaPOS ditutup dan 10 menit tanpa cetak."
             Case UpdateState.UpToDate
                 Return "Sudah versi terbaru"
             Case UpdateState.NotInstalled

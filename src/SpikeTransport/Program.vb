@@ -131,11 +131,22 @@ Module Program
                               End Sub)
         ' Nyala pertama sesudah installer selesai (tanda VELOPACK_FIRSTRUN): dikenali untuk DA-11.
         lifecycle.OnFirstRun(Sub(installed As SemanticVersion) firstRun = True)
+        ' Aplikasi dicopot (Update.exe menjalankan exe ini dengan --veloapp-uninstall dan menunggu paling lama
+        ' 60 detik): catatan nyala otomatis dan folder data jendela (berisi login) dibuang; keduanya di luar
+        ' folder pemasangan, jadi Velopack tidak menghapusnya. Kait ini TIDAK dipanggil saat Setup.exe
+        ' dijalankan di atas pemasangan lama (catatan Velopack mesin uji: hanya --veloapp-install), jadi
+        ' login selamat di sana. Pemetaan printer (%APPDATA%) sengaja tidak dibuang.
+        lifecycle.OnBeforeUninstallFastCallback(Sub(installed As SemanticVersion)
+                                                    AutoStart.Disable()
+                                                    SharedInstall.RemoveWindowData(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                                                                                   TimeSpan.FromSeconds(20))
+                                                End Sub)
         lifecycle.Run()
 
         ' DA-11: ikon GamaPOS menunjuk exe agen. Dinyalakan tanpa tanda (klik ikon, atau nyala pertama
         ' sesudah installer) → exe jendela ikut dinyalakan, juga bila proses ini agen kedua. Nyala
-        ' otomatis Windows, nyala ulang sesudah pembaruan, dan kait Velopack tidak membuka jendela.
+        ' otomatis Windows, nyala ulang sesudah pembaruan, agen yang dinyalakan jendela (DA-31), dan kait
+        ' Velopack tidak membuka jendela.
         ' Tanpa exe jendela di folder ini (paket tanpa jendela) keputusannya selalu "tidak" dan tidak
         ' ada yang berubah dari sebelumnya. Seluruh aturannya: WindowLaunchGate.DecideWindowLaunch.
         Dim windowInstalled As Boolean = WindowLauncher.IsWindowInstalled()
@@ -147,7 +158,7 @@ Module Program
 
         ' Single-instance (per sesi user): cegah dua agent rebutan port 9111 + file log.
         Dim createdNew As Boolean = False
-        _instanceMutex = New Mutex(True, "GamaPrintAgent_SingleInstance_9111", createdNew)
+        _instanceMutex = New Mutex(True, SharedInstall.AgentInstanceMutexName, createdNew)
         If Not createdNew Then
             ' Sudah ada agen: proses ini tidak pernah memasang pembaruan dan tidak menulis ke log agen
             ' (berkasnya dipegang agen pertama). Yang dikerjakannya hanya membuka jendela bila ia

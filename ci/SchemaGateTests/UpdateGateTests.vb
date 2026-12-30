@@ -26,6 +26,7 @@ Module UpdateGateTests
         CheckEveryCombination()
         CheckReasons()
         CheckFailedApplyHold()
+        CheckWithdrawnPackage()
         CheckAttemptedVersion()
         CheckIdleClock()
         CheckResumeIdle()
@@ -36,7 +37,7 @@ Module UpdateGateTests
         CheckInstallFolderScan()
         CheckAlignInstallFolder()
         CheckUpdateUrl()
-        Console.WriteLine("Update gate (DA-04/DA-08) on " & RuntimeInformation.FrameworkDescription & ": apply decision over every fact combination, reasons, no apply on the start that opened the window, primary start sequence (window first, its result carried to the apply gate), failed-apply hold, attempted-version argument, idle clock, sleep excluded from idle, startup recheck, path-free error text, install-folder scan and loopback-only update URL passed (not a Windows update run).")
+        Console.WriteLine("Update gate (DA-04/DA-08) on " & RuntimeInformation.FrameworkDescription & ": apply decision over every fact combination, reasons, no apply on the start that opened the window, primary start sequence (window first, its result carried to the apply gate), failed-apply hold, downloaded package other than the offered version discarded (P-1217), attempted-version argument, idle clock, sleep excluded from idle, startup recheck, path-free error text, install-folder scan and loopback-only update URL passed (not a Windows update run).")
         CheckLiveProcessScan()
     End Sub
 
@@ -464,6 +465,32 @@ Module UpdateGateTests
         End If
     End Sub
 
+    ' P-1217: paket terunduh yang versinya bukan versi tawaran sumber (ditarik atau digantikan) dibuang.
+    Private Sub CheckWithdrawnPackage()
+        For Each scenario In {
+            (Pending:="1.8.1", Offered:="1.8.0", Expected:=True),
+            (Pending:="1.10.0", Offered:="1.9.0", Expected:=True),
+            (Pending:="2.0.0", Offered:="1.99.99", Expected:=True),
+            (Pending:="1.8.0", Offered:="1.8.0-test.9.2", Expected:=True),
+            (Pending:="1.8.0-test.10.1", Offered:="1.8.0-test.9.2", Expected:=True),
+            (Pending:="1.8.0", Offered:="1.8.0", Expected:=False),
+            (Pending:="1.8.0+build5", Offered:="1.8.0", Expected:=False),
+            (Pending:="1.8.0", Offered:="1.8.1", Expected:=True),
+            (Pending:="1.9.0", Offered:="1.10.0", Expected:=True),
+            (Pending:="1.8.0-test.9.2", Offered:="1.8.0", Expected:=True),
+            (Pending:="1.8.1", Offered:="", Expected:=True),
+            (Pending:="1.8.1", Offered:=CStr(Nothing), Expected:=True),
+            (Pending:="", Offered:="1.8.0", Expected:=False),
+            (Pending:="", Offered:="", Expected:=False),
+            (Pending:=CStr(Nothing), Offered:="1.8.0", Expected:=False),
+            (Pending:="bukan versi", Offered:="1.8.0", Expected:=False),
+            (Pending:="1.8.1", Offered:="bukan versi", Expected:=False)}
+            If IsWithdrawnPackage(scenario.Pending, scenario.Offered) <> scenario.Expected Then
+                Throw New InvalidOperationException("Paket '" & scenario.Pending & "' dengan tawaran '" & scenario.Offered & "': dibuang harus " & scenario.Expected.ToString())
+            End If
+        Next
+    End Sub
+
     ' Argumen baris perintah "--update-attempted=<versi>": bentuk yang dititipkan ke Velopack dan
     ' cara membacanya dari Environment.GetCommandLineArgs (unsur 0 = jalur exe).
     Private Sub CheckAttemptedVersion()
@@ -758,9 +785,9 @@ Module UpdateGateTests
                 Dim answer As UpdateApplyDecision = UpdateApplyRequest.RunPrimaryStartup(windowDecision, launch, apply)
 
                 Dim shouldOpen As Boolean = (windowDecision = WindowLaunchDecision.OpenIconClick OrElse windowDecision = WindowLaunchDecision.OpenFirstRun)
-                Dim opened As Boolean = shouldOpen AndAlso launchWorks
+                Dim opened As Boolean = (shouldOpen AndAlso launchWorks) OrElse windowDecision = WindowLaunchDecision.SkipStartedByWindow
                 ' Urutan: jendela dulu (hanya bila "buka"), lalu pintu pasang; daftar proses hanya
-                ' dibaca bila jendela TIDAK baru dinyalakan.
+                ' dibaca bila jendela TIDAK baru dibuka.
                 Dim expectedCalls As New List(Of String)()
                 If shouldOpen Then expectedCalls.Add("launch")
                 expectedCalls.Add("apply")
@@ -787,9 +814,9 @@ Module UpdateGateTests
                 If opened Then held += 1
             Next
         Next
-        ' 7 keputusan jendela x 2 hasil menyalakan; yang menahan pemasangan hanya dua keputusan "buka"
-        ' dengan jendela yang berhasil dinyalakan.
-        If total <> 14 OrElse held <> 2 Then
+        ' 8 keputusan jendela x 2 hasil menyalakan; yang menahan pemasangan hanya dua keputusan "buka"
+        ' dengan jendela yang berhasil dinyalakan, dan agen yang dinyalakan jendela (DA-31).
+        If total <> 16 OrElse held <> 4 Then
             Throw New InvalidOperationException("Jumlah kombinasi urutan nyala berubah: " & total & " / " & held)
         End If
 

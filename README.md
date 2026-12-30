@@ -1,6 +1,9 @@
-# Gama Print Agent
+# GamaPOS untuk Windows: agen cetak + jendela kasir
 
-Program tray Windows (.NET Framework 4.8, VB.NET) di tiap PC kasir **GamaPOS** — server HTTP lokal di
+Sejak 1.8.0 (belum dirilis) satu paket berisi DUA program: **Gama Print Agent** (program utama paket) dan **jendela
+GamaPOS** (`GamaPOS.exe`, §Jendela GamaPOS). Judul paket GamaPOS; pengenal paket tetap `GamaPrintAgent`.
+
+Gama Print Agent = program tray Windows (.NET Framework 4.8, VB.NET) di tiap PC kasir **GamaPOS** — server HTTP lokal di
 `http://localhost:9111`. Web app mengirim *data terstruktur* nota (JSON), agent yang menata layout dan
 mencetak ke printer Windows (dot matrix / thermal / label) dengan kode cetak VB.NET lama (PrintDocument /
 PowerPacks) — "Opsi B". Tanpa dialog cetak browser.
@@ -91,8 +94,10 @@ src/SpikeTransport/      → seluruh kode agent (nama folder warisan spike Juni 
   ConfigBackup.vb        → salinan printers.json di %APPDATA% + pemulihan saat menyala (DA-45; aturan murni + langkah berkas, teruji)
   UpdateGate.vb, InstallFolderProcesses.vb → syarat pasang pembaruan (fungsi murni, teruji) + daftar proses dari folder pemasangan
   WindowLaunchGate.vb, WindowLauncher.vb → kapan exe agen membuka jendela GamaPOS (fungsi murni, teruji) + menyalakan exe-nya (DA-11)
-src/PosWindow/           → jendela GamaPOS PERCOBAAN (GamaPOS.exe, WebView2; lihat §Jendela GamaPOS percobaan) — tidak dirilis
-  WindowRules.vb         → aturan jendela sebagai fungsi murni: alamat, tautan, izin, setelan uji (teruji tanpa jendela)
+  SharedInstall.vb       → yang harus sama di kedua program: nama exe dan kunci agen, folder data jendela + penghapusannya saat dicopot
+src/PosWindow/           → jendela GamaPOS (GamaPOS.exe, WebView2; lihat §Jendela GamaPOS)
+  WindowRules.vb         → aturan jendela sebagai fungsi murni: alamat, tautan, menu klik kanan, izin, setelan uji (teruji tanpa jendela)
+  AgentStarter.vb        → jendela dibuka selagi agen mati: agen dinyalakan sekali (DA-31)
   PosForm.vb, WindowContext.vb, Program.vb → jendela, lingkungan WebView2 bersama, satu proses jendela per pengguna
   RuntimeSetup.vb, ChoiceDialog.vb → komputer tanpa WebView2: pesan dua tombol + pemasang resmi Microsoft
 fixtures/                → 18 sample JSON per jobType (uji Lapis 1 + smoke CI); fixtures/catalog/ = katalog uji v0 bertanda tangan
@@ -103,10 +108,10 @@ ci/SchemaGateTests/      → uji fungsi murni tanpa printer (schema, layout v2, 
 ci/UpdateGateNet48Tests/ → uji syarat pasang pembaruan yang sama (berkas dibagi) di .NET Framework 4.8, runtime agen; hanya di Windows
 ci/LabelLayoutNet48Tests/ → uji tata letak label QR barang (P-1226): label digambar ke bitmap di .NET Framework 4.8; hanya di Windows; bukan bukti kertas
 ci/install-vpk.ps1       → pasang CLI `vpk` pada versi paket NuGet Velopack di vbproj (satu tempat versi)
-ci/test-package.ps1      → paket UJI tanpa rilis: tiga paket berversi pra-rilis lewat pack.ps1 (lihat §CI); juga paket percobaan jendela
-ci/window-smoke.ps1      → smoke jendela percobaan di runner Windows: WebView2 sungguhan, tanpa masuk ke toko
+ci/test-package.ps1      → paket UJI tanpa rilis: tiga paket berversi pra-rilis lewat pack.ps1 (lihat §CI), isinya sama dengan paket rilis
+ci/window-smoke.ps1      → smoke jendela (dan agen yang dinyalakannya) di runner Windows: WebView2 sungguhan, staging, tanpa masuk ke toko
 docs/                    → RELEASE.md (ceklis), release-journal.md
-pack.ps1                 → bangun installer + paket update (Velopack); parameter judul/proyek tambahan/folder hasil untuk paket uji
+pack.ps1                 → bangun installer + paket update (Velopack) berisi kedua program
 printers.example.json    → contoh peta peran → printer
 ```
 
@@ -115,7 +120,8 @@ printers.example.json    → contoh peta peran → printer
 - **Build** (lintas-platform berkat `Microsoft.NETFramework.ReferenceAssemblies`; exe tetap hanya jalan di Windows):
 
   ```sh
-  dotnet build src/SpikeTransport/SpikeTransport.vbproj -c Release
+  dotnet build src/SpikeTransport/SpikeTransport.vbproj -c Release   # agen cetak
+  dotnet build src/PosWindow/PosWindow.vbproj -c Release             # jendela GamaPOS
   ```
 
   Di Linux cukup .NET SDK 8 pengguna-lokal (`export PATH=$HOME/.dotnet:$PATH`). CI memakai SDK 8; VM pemilik SDK 9 — keduanya
@@ -188,6 +194,7 @@ Exe berjalan dari folder berversi Velopack (`%LOCALAPPDATA%\GamaPrintAgent\curre
 | `…\GamaPrintAgent\logs\agent-launch-YYYYMMDD.log` | hanya ada bila ikon GamaPOS diklik selagi agen sudah hidup dan jendela **tidak bisa dinyalakan**: satu baris per kejadian (jam, jenis galat, kode; tanpa jalur berkas). Agen kedua tidak bisa menulis ke log harian, yang dipegang agen pertama. Ikut dibuang sesudah 14 hari |
 | `…\GamaPrintAgent\setup\` · `…\catalog\` | cache paket golden · katalog terakhir-berhasil |
 | `…\GamaPrintAgent\jobs\` · `debug.flag` · `default-printer-restore.txt` | body job (hanya saat debug) · sakelar debug · penanda pemulihan printer default |
+| `%LOCALAPPDATA%\GamaPOS\window\` | data jendela GamaPOS (login, simpanan halaman; sejak 1.8.0). Di luar folder pemasangan, jadi tidak dikosongkan `Setup.exe`; dihapus kait copot agen saat aplikasi dicopot |
 | `%APPDATA%\GamaPrintAgent\device-id` | GUID perangkat (dibuat sekali, dilaporkan `/health`; bertahan lintas uninstall) |
 | `%APPDATA%\GamaPrintAgent\printers.backup.json` | SALINAN `printers.json` (sejak 1.6.0, DA-45): hanya nama printer per peran. Ditulis ulang tiap kali `printers.json` berhasil disimpan; dipakai memulihkan `printers.json` saat agen menyala (lihat di bawah) |
 
@@ -224,6 +231,13 @@ pun. Sejak 1.6.0 pemetaan printer bertahan lewat salinannya; letak `printers.jso
   tidak dipulihkan). Menghapus `printers.json` dengan tangan saja tidak cukup: salinan memulihkannya saat agen menyala
   berikutnya; hapus kedua berkas. Salinan bertahan lintas uninstall, seperti `device-id`.
 
+**Saat aplikasi dicopot** (sejak 1.8.0), kait copot Velopack di `Program.Main` (`OnBeforeUninstallFastCallback`) membuang
+yang berada di luar folder pemasangan dan tidak boleh tertinggal: catatan nyala otomatis (`HKCU\…\Run`, nilai
+`GamaPrintAgent`) dan folder data jendela. Proses WebView2 bisa masih memegang berkasnya sesaat, jadi penghapusan dicoba
+ulang paling lama 20 detik. Kait itu tidak dipanggil saat `Setup.exe` dijalankan di atas pemasangan lama: di catatan Velopack
+mesin uji (26 sampai 30 Des 2026) tiap pemasangan ulang hanya memuat `--veloapp-install`; `--veloapp-uninstall` hanya muncul
+pada pencopotan.
+
 Nota teks (PowerPacks) dicetak dengan mengganti printer default Windows **sesaat** lalu dikembalikan; label QR (PrintDocument)
 langsung menyasar printer peran.
 
@@ -248,18 +262,18 @@ mengunduh dan memasang dipisah:
   | Proses ini agen pertama | kunci agen tunggal di `Program.Main`; agen kedua tidak pernah memasang |
   | Saat baru menyala: bukan dinyalakan ulang oleh Velopack | kait `OnRestarted`. Velopack menyalakan ulang agen juga bila pemasangan gagal; tanpa syarat ini agen berputar |
   | Pemasangan versi itu belum gagal di proses ini | saat memasang, agen menitipkan versi yang dicoba ke Velopack sebagai argumen `--update-attempted=<versi>` (`restartArgs`); `Update.exe` meneruskannya ke agen yang dinyalakannya lagi, baik sesudah berhasil maupun sesudah gagal. Dinyalakan ulang oleh Velopack dengan versi terpasang yang bukan versi yang dicoba = pemasangan gagal (`UpdateGate.FailedApplyVersion`) — juga bila paketnya sudah dihapus Velopack sendiri (paket tidak terbuka atau gagal diekstrak). Tanpa titipan (dinyalakan ulang oleh agen 1.5.1 ke bawah): paket yang masih menunggu = gagal. Versi itu tidak diunduh dan tidak dipasang lagi selama proses ini hidup — tiap percobaan mematikan agen dan menampilkan jendela kemajuan Velopack. Dicoba lagi sesudah agen dinyalakan berikutnya (masuk Windows berikutnya); versi lain yang terunduh kemudian tidak ikut tertahan. Yang tidak tertutup: `docs/RELEASE.md` §Hal yang diketahui |
-  | Sumber pembaruan masih menawarkan versi itu | pemeriksaan terakhir yang berhasil. Bila sumber tidak lagi menawarkan versi di atas versi terpasang (rilis ditarik), semua paket terunduh di atas versi terpasang dibuang dari `packages\`; yang berkasnya tidak bisa dibuang ditahan selama proses ini hidup. Pemeriksaan yang gagal (tanpa jaringan) tidak membuang apa pun |
+  | Sumber pembaruan masih menawarkan versi itu | pemeriksaan terakhir yang berhasil. Bila sumber tidak lagi menawarkan versi di atas versi terpasang (rilis ditarik), semua paket terunduh di atas versi terpasang dibuang dari `packages\`; bila sumber menawarkan versi X, paket terunduh yang versinya BUKAN X dibuang sebelum X diunduh (P-1217, sejak 1.8.0; `UpdateGate.IsWithdrawnPackage`); yang berkasnya tidak bisa dibuang ditahan selama proses ini hidup. Pemeriksaan yang gagal (tanpa jaringan) tidak membuang apa pun |
   | Tidak sedang memeriksa/mengunduh | bendera di `Updater` (unduhan juga menulis ulang `Update.exe`) |
   | Pasang Otomatis driver tidak berjalan | `PrinterSetup.IsRunning()` |
   | Agen menganggur 10 menit (tanpa cetak / Pasang Otomatis) | hanya pemeriksaan berkala; saat baru menyala tidak menunggu. Diukur dengan penghitung waktu tetap (`Stopwatch`), bukan jam dinding: mengubah jam Windows tidak mengubah hitungan. Komputer yang baru bangun dari tidur (detak pemeriksaan terlambat 3 menit atau lebih): detak itu tidak memasang, dan jarak detak itu dikurangkan dari lama menganggur (`UpdateGate.ShiftActivityTimestamp`) — waktu menyala sebelum tidur tetap terhitung, waktu tidur tidak. Tidur yang lebih pendek dari 3 menit tidak dikenali dan terhitung menganggur |
-  | Saat baru menyala: proses ini tidak baru menyalakan jendela GamaPOS (DA-11) | hasil menyalakan `GamaPOS.exe` (ikon diklik selagi agen mati), dibawa `UpdateApplyRequest.RunPrimaryStartup` dari penyala jendela ke fakta `UpdateApplyFacts.WindowOpenedAtStartup`; `Program.Main` dan `Updater` tidak menulis tanda itu sendiri. Agen itu tidak memasang pada nyala tersebut, **apa pun isi daftar proses** — juga bila daftarnya tidak terbaca, yang saat baru menyala berarti "pasang" (baris terakhir tabel ini) dan dulu membuat Velopack menutup jendela yang baru dibuka. Daftar proses tidak dibaca dan agen tidak menunggu 3 detik sebelum siap cetak. Hanya berlaku saat baru menyala: sesudahnya pemeriksaan berkala memutuskan dari daftar proses (jendela ditutup + agen menganggur 10 menit = pasang), dan nyala tanpa jendela (nyala otomatis Windows `--autostart`) tetap memasang saat menyala. Paket tanpa `GamaPOS.exe`: jendela tidak pernah dinyalakan, tanda ini selalu "tidak", perilakunya sama persis dengan sebelumnya |
+  | Saat baru menyala: jendela GamaPOS tidak baru dibuka pada nyala itu (DA-11, DA-31) | hasil menyalakan `GamaPOS.exe` (ikon diklik selagi agen mati), atau agen yang dinyalakan jendela (`--started-by-window`), dibawa `UpdateApplyRequest.RunPrimaryStartup` dari penyala jendela ke fakta `UpdateApplyFacts.WindowOpenedAtStartup`; `Program.Main` dan `Updater` tidak menulis tanda itu sendiri. Agen itu tidak memasang pada nyala tersebut, **apa pun isi daftar proses** — juga bila daftarnya tidak terbaca, yang saat baru menyala berarti "pasang" (baris terakhir tabel ini) dan dulu membuat Velopack menutup jendela yang baru dibuka. Daftar proses tidak dibaca dan agen tidak menunggu 3 detik sebelum siap cetak. Hanya berlaku saat baru menyala: sesudahnya pemeriksaan berkala memutuskan dari daftar proses (jendela ditutup + agen menganggur 10 menit = pasang), dan nyala tanpa jendela (nyala otomatis Windows `--autostart`) tetap memasang saat menyala. Paket tanpa `GamaPOS.exe`: jendela tidak pernah dinyalakan, tanda ini selalu "tidak", perilakunya sama persis dengan sebelumnya |
   | Tidak ada program LAIN yang hidup dari folder pemasangan | daftar proses Windows (`InstallFolderProcesses.ScanFolder`): jalur exe tiap proses dibandingkan dengan folder pemasangan; agen sendiri dikecualikan lewat nomor prosesnya; folder pemasangan diseragamkan dulu ke bentuk jalur daftar proses (`UpdateGate.AlignInstallFolder`) supaya agen selalu mengenali dirinya. Daftar hanya dibaca bila semua syarat lain sudah terpenuhi (`UpdateGate.NeedsProcessScan`), bukan tiap menit. Saat baru menyala diperiksa ulang paling lama 3 detik selama jawabannya masih "ada program lain" (`UpdateGate.ShouldRecheckAtStartup`): peluncur Velopack (ikon → `Update.exe start`) masih hidup sesaat. Bacaan ulang yang gagal sesudah program lain terlihat dihitung "masih menunggu", bukan "aman" (`UpdateGate.StartupRecheckDecision`) |
   | Daftar proses terbaca | pemeriksaan berkala: tidak terbaca (atau agen tidak mengenali dirinya di daftar) = tidak memasang. **Saat baru menyala** daftar yang tidak terbaca TIDAK menahan pemasangan selama tidak ada program lain yang terlihat — sama dengan agen 1.5.1 saat menyala — kecuali proses itu baru menyalakan jendela GamaPOS (baris di atas). Alasannya: pasang otomatis bawaan Velopack sudah dimatikan, jadi komputer yang daftar prosesnya selalu gagal dibaca akan berhenti memperbarui diri selamanya dan hanya tertolong `Setup.exe` |
 
 - Pasang otomatis bawaan Velopack saat program dinyalakan **dimatikan** (`SetAutoApplyOnStartup(False)` di `Program.Main`).
   Bawaannya menyala dan berjalan sebelum pemeriksaan agen kedua, sehingga exe agen mana pun yang dinyalakan akan memasang.
   Jangan dicabut, dan jangan menambah panggilan `ApplyUpdatesAndRestart` / `WaitExitThenApplyUpdates` di tempat lain.
-  Program lain yang kelak ikut di paket (`pack.ps1 -ExtraProjects`) tidak memakai `VelopackApp`. Keduanya dijaga langkah CI
+  Program kedua di paket (jendela GamaPOS) tidak memakai `VelopackApp`. Keduanya dijaga langkah CI
   "Satu pintu pasang pembaruan", yang memindai semua berkas `.vb` di bawah `src\`.
 - Versi 1.1.0 sampai 1.5.1 memanggil `WaitExitThenApplyUpdates` langsung sesudah unduh. Menurut kode Velopack 1.2.0,
   `Update.exe` menunggu proses agen paling lama 60 detik lalu tetap memasang, jadi pembaruan terpasang kira-kira semenit
@@ -310,29 +324,25 @@ Dibaca sekali saat agen menyala. Cara pakai di mesin uji: sajikan isi folder pak
 di komputer itu sendiri, isi variabelnya, lalu nyalakan ulang agen. Komputer toko tidak bisa diarahkan ke server lain
 lewat variabel ini.
 
-## Jendela GamaPOS percobaan (Tahap 2 papan `gamapos-go-2` `board-desktop-app` — TIDAK dirilis)
+## Jendela GamaPOS (papan `gamapos-go-2` `board-desktop-app`; sejak 1.8.0, belum dirilis)
 
-`src/PosWindow/` membangun `GamaPOS.exe`: program kecil .NET Framework 4.8 yang menampilkan halaman GamaPOS lewat
-kontrol WebView2 resmi Microsoft (NuGet `Microsoft.Web.WebView2` 1.0.4402.50). Ia program kedua di paket yang sama
-dengan agen (`pack.ps1 -ExtraProjects`); program utama paket tetap agen, dan jendela tidak memuat Velopack. Tujuannya
-menjawab butir DA-10 sampai DA-26 di mesin uji Windows. **Jendela percobaan membuka `https://staging.gamapos.id/` dan
-tidak pernah dirilis ke toko**; versi rilisnya butir DA-30 (Tahap 3, menunggu keputusan pemilik).
-
-**Pagar jendela percobaan** (papan: dari mesin uji tidak pernah masuk produksi). Selama `WindowRules.TrialBuild = True`,
-halaman utama jendela hanya `staging.gamapos.id`, `gamapos.id` persis (halaman depan dan ketentuan), dan halaman bayar.
-Subdomain `gamapos.id` lain, termasuk host produksi, tidak pernah tampil di jendela: tautan ke sana dibuka di browser
-biasa, alamat itu ditolak sebagai `start_url`, dan izin ke agen cetak tidak pernah dijawab untuknya. Judul jendela
-memuat host halaman yang **sedang tampil** (`CoreWebView2.Source`), bukan host alamat awal. Aturan "`gamapos.id` dan
-semua subdomainnya" disimpan untuk build rilis (`WindowRules.IsMainHostAllowed(host, False)`, DA-30).
+`src/PosWindow/` membangun `GamaPOS.exe`: program kecil .NET Framework 4.8 yang menampilkan `https://app.gamapos.id/`
+lewat kontrol WebView2 resmi Microsoft (NuGet `Microsoft.Web.WebView2` 1.0.4402.50). Ia program kedua di paket yang sama
+dengan agen; program utama paket tetap agen, dan jendela tidak memuat Velopack. Tidak ada logika bisnis di dalamnya.
+Mesin uji memakai program yang sama persis, dialihkan ke staging lewat berkas setelan uji (di bawah).
 
 | Hal | Yang dilakukan jendela | Tempatnya |
 |---|---|---|
-| Alamat | Halaman utama hanya `https` ke host halaman utama (jendela percobaan: `staging.gamapos.id` dan `gamapos.id`; build rilis: `*.gamapos.id`) dan halaman bayar terdaftar (`*.midtrans.com`). Alamat web lain, di jendela percobaan juga subdomain `gamapos.id` lain, dibuka di browser biasa; skema lain ditolak. Bingkai di dalam halaman (Snap, halaman kode bank) tidak dibatasi | `WindowRules.ClassifyNavigation`, `WindowRules.IsMainHostAllowed`; daftar halaman bayar satu tempat: `WindowRules.PaymentHostSuffixes` |
+| Alamat | Halaman utama hanya `https` ke `gamapos.id`, subdomainnya, dan halaman bayar terdaftar (`*.midtrans.com`). Alamat web lain dibuka di browser biasa; skema lain ditolak. Bingkai di dalam halaman (Snap, halaman kode bank) tidak dibatasi | `WindowRules.ClassifyNavigation`; daftar halaman bayar satu tempat: `WindowRules.PaymentHostSuffixes` |
 | Tautan tab baru | Ke halaman yang boleh tampil di jendela: jendela kedua dari lingkungan WebView2 yang sama (login sama). Ke luar: browser biasa. Tanpa tindakan pengguna: ditolak | `WindowRules.ClassifyNewWindow` |
 | Tombol | Tombol bawaan browser mati (`AreBrowserAcceleratorKeysEnabled = False`); mode menu Windows dari F10/Alt ditolak di jendela | `PosForm.Configure`, `PosForm.WndProc` |
-| Layar sentuh dan zoom | Usap kiri/kanan untuk mundur/maju di riwayat dimatikan (`IsSwipeNavigationEnabled = False`). Zoom dengan Ctrl+roda tetikus dan cubit masih bawaan WebView2 (menyala), sedangkan Ctrl+Plus/Minus ikut mati bersama tombol bawaan browser: diputuskan sesudah uji DA-12 dan DA-18 | `PosForm.Configure` |
-| Izin ke agen cetak | Izin WebView2 `LoopbackNetwork` dijawab "boleh" hanya untuk `https://<host utama jendela>`, dan hanya bila host itu host halaman utama; asal lain dan jenis izin lain tidak dijawab | `WindowRules.DecidePermission` |
-| Login | Folder data `%LOCALAPPDATA%\GamaPrintAgent\window\` (bukan di samping exe, yang diganti tiap pembaruan) | `WindowPaths.UserDataFolder` |
+| Layar sentuh dan zoom | Usap kiri/kanan untuk mundur/maju di riwayat dimatikan (`IsSwipeNavigationEnabled = False`). Zoom dengan Ctrl+roda tetikus dan cubit masih bawaan WebView2 (menyala), sedangkan Ctrl+Plus/Minus ikut mati bersama tombol bawaan browser | `PosForm.Configure` |
+| Izin ke agen cetak | Izin WebView2 `LoopbackNetwork` dijawab "boleh" hanya untuk `https://<host alamat awal>` (`app.gamapos.id`; di mesin uji host `start_url`); asal lain dan jenis izin lain tidak dijawab | `WindowRules.DecidePermission` |
+| Login | Folder data `%LOCALAPPDATA%\GamaPOS\window\`: di luar `current\` (diganti tiap pembaruan) dan di luar folder pemasangan (dikosongkan `Setup.exe` di atas pemasangan lama), supaya login selamat dari keduanya. Saat aplikasi dicopot, kait copot agen menghapusnya, karena berisi sesi login | `SharedInstall.vb`, `WindowPaths.UserDataFolder`, kait di `Program.Main` agen |
+| Layar penuh | Halaman meminta layar penuh: jendela tanpa bingkai menutupi seluruh layar, termasuk taskbar; halaman keluar darinya (Esc, tombol): letak, ukuran, dan keadaan diperbesar kembali seperti semula | `PosForm.SyncFullScreen` |
+| Menu klik kanan | Hanya di kolom yang bisa diketik (potong, salin, tempel, pilih semua) dan di teks yang disorot (salin); di tempat lain tidak muncul apa pun | `WindowRules.KeepContextMenuItem`, `PosForm.OnContextMenuRequested` |
+| Bahasa | Tampilan bawaan browser (kotak unduhan, dialog cetak, tombol pilih berkas, menu klik kanan) berbahasa Indonesia: `Language = "id"`. Ikut menentukan `Accept-Language` dan `navigator.language`; pengenal browser tidak berubah | `WindowRules.UiLanguage`, `WindowContext.CreateEnvironmentAsync` |
+| Agen mati | Saat proses jendela menyala dan agen tidak hidup, agen dinyalakan dengan `--started-by-window`. Sekali saja, tanpa pengawasan: "Keluar" dari ikon dekat jam dihormati selama jendela yang sama terbuka. Agen tetap satu (kunci agen tunggal), dan agen yang dinyalakan jendela tidak memasang pembaruan pada nyala itu | `AgentStarter.vb`, `UpdateApplyRequest.RunPrimaryStartup` |
 | Keamanan | Tanpa host object dan tanpa web message; alat pengembang, isi otomatis formulir, dan simpan sandi mati; tidak meminta hak admin | `PosForm.Configure`, `app.manifest`; dijaga langkah CI |
 | Mesin browser mati | Proses halaman mati: muat ulang. Proses browser mati: komponen dibuat ulang. Lebih dari 3 kali dalam 60 detik: pengguna ditanya | `WindowRules.DecideRecovery` |
 | Komponen gagal dibuat | Dicoba lagi sendiri tiga kali (jeda 1, 2, 4 detik), tiap kali dengan lingkungan WebView2 yang dibuat ulang, baru pengguna ditanya "Coba lagi" atau "Tutup"; sesudah jatah itu habis tiap kegagalan langsung ditanyakan. Jendela baru dianggap siap, dan jatahnya baru dipulihkan, sesudah halaman berhasil diminta (`Navigate`), jadi kegagalan di langkah itu ikut dicoba lagi dan ikut mengurangi jatah. Pesan "Coba lagi" tidak menumpuk: selagi satu tampil, kabar gagal berikutnya diabaikan. Asalnya run CI 51949717092: tepat sesudah pemasang resmi WebView2 selesai dengan kode 0, pembuatan komponen pertama gagal seketika (`0x80004004`). **Yang terkunci uji:** hitungan dan jeda coba-lagi, "siap dan jatah pulih hanya sesudah halaman berhasil diminta", dan "kegagalan mengurangi jatah sampai pengguna ditanya" = uji murni `ViewStartState` (`ci/SchemaGateTests`, `ci/UpdateGateNet48Tests`); jalannya di jendela sungguhan = `ci/window-smoke.ps1` langkah 8a dan 8b (kegagalan buatan sebelum lingkungan dibuat, `fail_view_starts`) dan 8c (kegagalan buatan di tempat `Navigate` sesudah komponen sungguhan jadi, `fail_navigations`: dicoba lagi, lingkungan dibuat ulang, halaman dimuat). **Yang tidak terkunci:** pesan "Coba lagi" yang tidak menumpuk (lihat daftar di bawah) | `WindowRules.StartRetryDelayMs`, `ViewStartState` (di `WindowRules.vb`), `PosForm.StartView`, `PosForm.AskRetry` |
@@ -343,7 +353,7 @@ semua subdomainnya" disimpan untuk build rilis (`WindowRules.IsMainHostAllowed(h
 | Pengenal taskbar | Proses jendela memasang AppUserModelID yang sama dengan pintasan paket (`velopack.GamaPrintAgent`, `shortcutAumid` di nuspec) sebelum ada jendela yang tampil, supaya tombol taskbar jendela menyatu dengan pintasan GamaPOS dan pin dari tombol itu menunjuk exe agen. Tiap nyala menulis satu baris catatan: `pengenal taskbar terpasang: velopack.GamaPrintAgent` hanya bila Windows melaporkan balik pengenal itu (dibaca sesudah dipasang), selain itu `pengenal taskbar tidak terpasang, kode …` | `WindowRules.TaskbarAppId`, `Program.vb`, `NativeMethods.ReadTaskbarAppId`; nilai di paket dijaga `ci/test-package.ps1`, baris catatannya dituntut `ci/window-smoke.ps1` (satu per nyala) |
 | Pustaka pemuat WebView2 | Proyek dibangun AnyCPU dengan `PlatformTarget` tertulis, sehingga pemuat x86, x64, dan arm64 ikut di `runtimes\win-*\native\`. Jendela memuat pemuat dari jalur penuh di folder exe sebelum memakai WebView2; bila berkasnya tidak ada, jendela berhenti dengan pesan. Tanpa keduanya Windows mencari `WebView2Loader.dll` lewat PATH dan pustaka milik program lain bisa termuat (terjadi di run CI 51944435982) | `PosWindow.vbproj`, `RuntimeSetup.LoadOwnLoader`; dijaga `ci/window-smoke.ps1` |
 
-Unduhan, dialog cetak browser, Layar penuh, dan menu klik kanan dibiarkan bawaan WebView2 (diputuskan sesudah uji, DA-18).
+Unduhan dan dialog cetak browser dibiarkan bawaan WebView2.
 Versi jendela dibaca dari `<Version>` proyek agen (aturan mutlak 5); tidak ada angka versi kedua. Catatan jendela
 (`logs\window-YYYYMMDD.log`) hanya berisi kejadian program dan jenis galat — tanpa alamat atau isi halaman. Halaman
 pertama tiap jendela dicatat sekali: `halaman pertama dimuat (…); jendela aktif: ya/tidak` **hanya** bila navigasinya
@@ -355,40 +365,46 @@ yang berarti halaman tampil (`WindowRules.DecideFirstPageNote`). Tiap lingkungan
 **Ikon membuka jendela (DA-11).** Ikon paket menunjuk exe agen. Exe agen yang dinyalakan tanpa argumen menyalakan
 `GamaPOS.exe` dari foldernya sendiri — juga bila ia agen kedua, yang lalu keluar seperti biasa. Yang tidak membuka
 jendela: nyala otomatis Windows (catatan `HKCU\…\Run` kini berakhiran `--autostart`), nyala ulang sesudah pembaruan
-(kait `OnRestarted` Velopack atau argumen `--update-attempted=`), kait pasang/copot Velopack, dan argumen lain apa pun.
+(kait `OnRestarted` Velopack atau argumen `--update-attempted=`), agen yang dinyalakan jendela (`--started-by-window`),
+kait pasang/copot Velopack, dan argumen lain apa pun.
 Nyala pertama sesudah installer (kait `OnFirstRun`) membuka jendela. Aturannya satu fungsi murni,
 `WindowLaunchGate.DecideWindowLaunch`. **Tanpa `GamaPOS.exe` di folder exe agen (paket tanpa jendela) tidak ada yang
 berubah**: jendela tidak dibuka dan catatan nyala otomatis ditulis tanpa tanda, persis seperti sebelumnya. Jendela
 dinyalakan sebelum syarat pasang ditanyakan, dan agen yang berhasil menyalakannya tidak memasang pembaruan pada nyala
-itu (§Pembaruan diri, baris "tidak baru menyalakan jendela GamaPOS"): paket yang sudah terunduh menunggu sampai jendela
-ditutup dan agen menganggur 10 menit, atau sampai nyala tanpa jendela berikutnya (masuk Windows). Jendela yang tidak
-bisa dinyalakan dicatat: oleh agen pertama di log harian (`Window: tidak bisa dinyalakan: …`), oleh agen kedua — ikon
-diklik selagi agen sudah hidup — di `logs\agent-launch-YYYYMMDD.log`.
+itu (§Pembaruan diri, baris "jendela GamaPOS tidak baru dibuka pada nyala itu"): paket yang sudah terunduh menunggu
+sampai jendela ditutup dan agen menganggur 10 menit, atau sampai nyala tanpa jendela berikutnya (masuk Windows). Jendela
+yang tidak bisa dinyalakan dicatat: oleh agen pertama di log harian (`Window: tidak bisa dinyalakan: …`), oleh agen
+kedua — ikon diklik selagi agen sudah hidup — di `logs\agent-launch-YYYYMMDD.log`.
 
-**Setelan uji** — berkas `%LOCALAPPDATA%\GamaPrintAgent\window-test-settings.txt`, dibaca sekali saat jendela dinyalakan,
-satu `nama=nilai` per baris (`#` = komentar). Selama berkas itu ada, dan selalu di jendela percobaan, judul jendela
-menyebut host halaman yang sedang tampil.
+**Setelan uji** — berkas `%LOCALAPPDATA%\GamaPOS\window-test-settings.txt`, dibaca sekali saat jendela dinyalakan, satu
+`nama=nilai` per baris (`#` = komentar). Letaknya di luar folder pemasangan, jadi bisa ditaruh **sebelum** `Setup.exe`
+pertama dan selamat dari `Setup.exe` berikutnya: mesin uji tidak pernah membuka produksi. Tidak ikut terhapus saat
+aplikasi dicopot. Selama berkas itu ada, judul jendela bertanda "uji" dan menyebut host halaman yang sedang tampil
+(`Masuk — GamaPOS uji: staging.gamapos.id`). Di toko berkas itu tidak ada.
 
 | Nama | Arti |
 |---|---|
-| `start_url=https://…` | Alamat awal. Diterima HANYA bila `https` ke host halaman utama (tanpa `@`, tanpa `\`, port bawaan): di jendela percobaan `staging.gamapos.id` atau `gamapos.id` saja, di build rilis `gamapos.id` dan subdomainnya. Selain itu, termasuk alamat produksi di jendela percobaan, diabaikan: jendela memakai alamat bawaan dan judul memuat "(alamat uji ditolak)". Host alamat ini menjadi host utama (izin ke agen cetak) |
+| `start_url=https://…` | Alamat awal, mis. `https://staging.gamapos.id/`. Diterima HANYA bila `https` ke `gamapos.id` atau subdomainnya (tanpa `@`, tanpa `\`, port bawaan). Selain itu diabaikan: jendela memakai alamat bawaan (produksi) dan judul memuat "(alamat uji ditolak)". Host alamat ini menjadi host utama (izin ke agen cetak) |
 | `simulate_missing_webview2=1` | Meniru komputer tanpa WebView2: pesan dua tombol tampil walau WebView2 terpasang (DA-25) |
 | `local_network_checks=1` | Menyalakan pemeriksaan jaringan lokal WebView2 (`--enable-features=msWebViewAllowLocalNetworkAccessChecks`), yang bawaannya masih mati, supaya jawaban izin jendela bisa diuji (DA-15) |
 | `devtools=1` | Menyalakan alat pengembang dan membukanya di jendela utama, untuk memeriksa halaman saat uji |
 | `fail_view_starts=N` | Menggagalkan dengan sengaja `N` pembuatan komponen WebView2 pertama di proses itu (1 sampai 10; nilai lain tidak berlaku), untuk membuktikan coba-lagi-sendiri dan pesan "Coba lagi": `2` = jendela terbuka sendiri sesudah dua percobaan ulang, `4` = pengguna ditanya. Kegagalannya terjadi **sebelum** lingkungan WebView2 diminta (tidak ada proses browser yang dibuat). Hanya dibaca dari berkas ini; tanpa berkas tidak ada kegagalan buatan |
 | `fail_navigations=N` | Menggagalkan dengan sengaja `N` permintaan halaman pertama di proses itu (1 sampai 10), **sesudah** lingkungan dan komponen WebView2 sungguhan jadi — di tempat `Navigate`. Untuk membuktikan bahwa kegagalan di langkah itu ikut dicoba lagi sendiri dan bahwa percobaan ulang membuat lingkungan baru. Hanya dibaca dari berkas ini |
 
-**Yang diketahui belum tertutup di jendela percobaan** (dicatat, belum dibetulkan; masuk daftar uji mesin Windows):
+**Yang diketahui belum tertutup** (dicatat, belum dibetulkan):
 
 - Pesan "GamaPOS butuh Microsoft Edge WebView2…" tidak dibawa ke depan saat ikon diklik lagi: permintaan "tampil ke
   depan" hanya didengarkan jendela GamaPOS, dan pesan itu tampil sebelum ada jendela. Proses kedua tetap keluar; pesan
   yang tertutup jendela lain harus dicari pengguna di taskbar.
-- Navigasi halaman utama yang dibatalkan jendela (alamat di luar daftar, termasuk host produksi di jendela percobaan)
-  masih bisa mengirim satu permintaan `GET` ke alamat itu sebelum batal — dokumen Microsoft untuk
-  `CoreWebView2NavigationStartingEventArgs.Cancel`: "For performance reasons, GET HTTP requests may happen". Halamannya
-  tidak tampil dan tidak ada yang dikirim selain permintaan pembuka itu, tetapi "tidak pernah menyentuh produksi" di
-  tingkat jaringan tidak dijamin oleh pembatalan saja.
+- Navigasi halaman utama yang dibatalkan jendela (alamat di luar daftar) masih bisa mengirim satu permintaan `GET` ke
+  alamat itu sebelum batal — dokumen Microsoft untuk `CoreWebView2NavigationStartingEventArgs.Cancel`: "For performance
+  reasons, GET HTTP requests may happen". Halamannya tidak tampil.
+- Bila proses browser utama WebView2 mati, jendela pulih sendiri dan kasir tetap masuk, tetapi troli kosong (terlihat di
+  mesin uji 30 Des 2026; dibiarkan atas putusan pemilik 30 Des 2026). Bila hanya proses halaman yang mati, troli tetap.
 - Yang belum terbukti berjalan (kodenya ada, belum ada uji yang memaksanya):
+  - **Baru di 1.8.0, belum pernah berjalan di mesin uji** (ceklisnya di `docs/RELEASE.md`; butir ini dihapus saat buktinya
+    ada): login yang selamat dari `Setup.exe`, kait copot selagi jendela terbuka, layar penuh, menu klik kanan, tampilan
+    browser berbahasa Indonesia, dan agen yang dinyalakan jendela.
   - **Pesan "Coba lagi" yang tidak menumpuk** (`PosForm.AskRetry`, penjaga `_askingRetry`): butuh dua kabar gagal
     selagi satu pesan tampil, yaitu kabar ganda `ProcessFailed` saat jatah pemulihan habis. Tidak ada cara memaksa
     kabar ganda itu di runner, dan kegagalan buatan tidak melewatinya. Membuang penjaganya tidak memerahkan uji mana pun.
@@ -427,21 +443,6 @@ menyebut host halaman yang sedang tampil.
   proses tidak terbaca` ikut muncul), jadi hanya (a) yang tersisa. Seberapa sering nyala otomatis dimatikan di toko
   belum diukur; ini akibat rancangan "jendela terbuka = jangan pasang", bukan cacat satu commit.
 
-**Paket percobaan** (job CI `trial-window-package`, jalur DA-09): tiap PR dari cabang repo ini menghasilkan dua berkas
-hasil run — bukan rilis, pre-release, atau tag. Isinya paket berjudul `GamaPOS`, pengenal paket tetap `GamaPrintAgent`,
-program utama tetap agen, prasyarat tetap `.NET Framework 4.8` saja (WebView2 **bukan** prasyarat paket: Velopack
-memeriksa prasyarat juga saat pembaruan). `N` = nomor run CI.
-
-| Berkas hasil run | Versi paket | Kegunaan di mesin uji |
-|---|---|---|
-| `trial-window-X.Y.Z-trial.N.1` (`Releases\`) | `X.Y.Z-trial.N.1` | pasang baru (`Setup.exe`), atau paket penuh `.nupkg` untuk ditaruh di `packages\` agen 1.5.1 (DA-08 a): dari agen lama ke paket GamaPOS |
-| `trial-window-next-X.Y.Z-trial.N.2` (`Releases-next\`) | `X.Y.Z-trial.N.2` | sumber pembaruan uji lewat `GAMA_AGENT_UPDATE_URL` (DA-08 b): dari paket GamaPOS ke paket GamaPOS berikutnya |
-
-Label `trial` dipilih karena aturan SemVer membandingkan label huruf demi huruf: `X.Y.Z-test.N.M` < `X.Y.Z-trial.N.M` <
-`X.Y.Z`. Paket percobaan jadi berada di atas semua paket uji `test` (dari run mana pun) dan di bawah rilis `X.Y.Z`
-sungguhan, yang kelak menggantikannya dengan sendirinya. Di Windows:
-`.\ci\test-package.ps1 -Label trial -WithoutGithubPath -PackTitle "GamaPOS" -ExtraProjects src/PosWindow/PosWindow.vbproj`.
-
 ## CI
 
 `.github/workflows/ci.yml` (windows-latest, tiap push/PR): grep larangan uninstall driver (aturan mutlak 2) dan satu pintu
@@ -471,7 +472,8 @@ salinan`. Itu meniru folder data yang dikosongkan, bukan `Setup.exe` sungguhan (
 **Merah = tidak boleh dirilis.**
 
 **Paket uji tanpa rilis** (job `test-package`, DA-09 papan `board-desktop-app`): tiap PR dari cabang repo ini menjalankan
-`ci/test-package.ps1`, yang memanggil `pack.ps1` yang sama dengan alur rilis dan menyimpan hasilnya sebagai **berkas
+`ci/test-package.ps1`, yang memanggil `pack.ps1` yang sama dengan alur rilis, memeriksa isi paketnya (kedua program,
+judul `GamaPOS`, pengenal `GamaPrintAgent`, program utama agen, prasyarat `.NET Framework 4.8` saja), dan menyimpan hasilnya sebagai **berkas
 hasil run** — bukan rilis, pre-release, atau tag (job itu tidak punya izin menulis ke repo). Tiga paket dari cabang yang
 sama. Isi programnya sama (kode cabang; `/health` melaporkan `<Version>` vbproj); yang berbeda **versi paket**, yaitu yang
 dibandingkan Velopack. `N` = nomor run CI.
@@ -488,17 +490,19 @@ dengan sendirinya — dan paket dari run yang lebih baru lebih tinggi dari paket
 sama, `/health` tidak membedakan ketiganya; bukti bahwa pembaruan terpasang dibaca dari `velopack_GamaPrintAgent.log`
 dan log agen.
 
-**Jendela percobaan di CI** (Tahap 2 papan): job `build-smoke` memindai bahwa alamat bawaan jendela adalah staging,
-alamat produksi tidak tertulis di `src/PosWindow/`, dan jendela tidak memakai jalur halaman ke program; membangun
-proyeknya; dan menjalankan uji aturan jendela serta keputusan "buka jendela" di .NET 8 dan .NET Framework 4.8. Job
-`window-smoke` (`ci/window-smoke.ps1`) menyalakan `GamaPOS.exe` sungguhan di desktop runner: jendela terbuka dengan
-WebView2, folder datanya di `%LOCALAPPDATA%\GamaPrintAgent\window\`, proses kedua keluar, jendela pulih sesudah proses
-WebView2 dimatikan paksa, pesan "tanpa WebView2" tampil dengan dua tombolnya, alamat uji di luar `gamapos.id`
-ditolak, dan alamat uji ke host produksi ditolak (judulnya dibaca sesudah catatan jendela mencatat halaman pertama
-**berhasil** dimuat; tanpa itu langkahnya gagal). Komponen WebView2 digagalkan dengan sengaja (`fail_view_starts`): dua kali
-= jendela mencoba lagi sendiri dan terbuka tanpa tindakan pengguna; empat kali = pesan "Coba lagi / Tutup" tampil dan
-"Coba lagi" membuka halamannya. Permintaan halaman digagalkan sekali sesudah komponen sungguhan jadi
-(`fail_navigations`): jendela mencoba lagi sendiri, lingkungan WebView2 dibuat ulang, dan halamannya dimuat. "Halaman
+**Jendela di CI**: job `build-smoke` memeriksa alamat awal jendela (`https://app.gamapos.id/`) dan bahwa jendela tidak
+memakai jalur halaman ke program; membangun proyeknya; dan menjalankan uji aturan jendela serta keputusan "buka jendela"
+di .NET 8 dan .NET Framework 4.8. Job `window-smoke` (`ci/window-smoke.ps1`) menyalakan `GamaPOS.exe` sungguhan di desktop
+runner, dialihkan ke staging lewat setelan uji: jendela terbuka dengan WebView2, folder datanya di
+`%LOCALAPPDATA%\GamaPOS\window\`, proses kedua keluar, jendela pulih sesudah proses WebView2 dimatikan paksa, pesan "tanpa
+WebView2" tampil dengan dua tombolnya, dan alamat uji di luar `gamapos.id` ditolak. Kedua program lalu ditaruh di satu
+folder: jendela menyalakan agen yang mati (tepat satu), agen yang diakhiri tidak dinyalakan lagi oleh jendela yang sama,
+dan kait copot agen (`--veloapp-uninstall`), dijalankan tepat sesudah jendela dimatikan paksa, membuang catatan nyala
+otomatis serta folder data jendela. Komponen WebView2
+digagalkan dengan sengaja (`fail_view_starts`): dua kali = jendela mencoba lagi sendiri dan terbuka tanpa tindakan
+pengguna; empat kali = pesan "Coba lagi / Tutup" tampil dan "Coba lagi" membuka halamannya. Permintaan halaman digagalkan
+sekali sesudah komponen sungguhan jadi (`fail_navigations`): jendela mencoba lagi sendiri, lingkungan WebView2 dibuat
+ulang, dan halamannya dimuat. "Halaman
 dimuat" di langkah-langkah itu berarti baris `halaman pertama dimuat` di catatan jendela, yang hanya ditulis untuk
 navigasi yang berhasil; halaman galat WebView2 tidak dihitung. **Akibatnya job ini merah bila `staging.gamapos.id`
 tidak bisa dibuka dari runner** — disengaja: tanpa itu "halaman dimuat" bukan bukti. Tombol "Pasang WebView2" ditekan lewat kode produk: pemasang resmi terunduh, tanda
@@ -506,7 +510,7 @@ tangannya lolos, dan ia dijalankan dengan `/silent /install`; kode keluarnya dic
 pemasangan dari keadaan kosong tidak terbukti di CI; bila pemasang di runner berakhir dengan kode bukan nol atau belum
 selesai dalam 7 menit, run tetap hijau tetapi keluarannya ditutup dengan daftar "tidak terbukti di run ini". Di akhir,
 baris `pengenal taskbar terpasang` dituntut ada satu per nyala jendela (delapan nyala). Halaman yang dibuka hanya halaman masuk staging;
-tombol kasir, login, cetak, ikon, dan pembaruan dibuktikan di mesin uji, bukan di CI. Job `trial-window-package` membuat paket percobaan (§Jendela GamaPOS percobaan).
+tombol kasir, login, cetak, layar penuh, menu klik kanan, ikon, `Setup.exe`, dan pembaruan dibuktikan di mesin uji, bukan di CI.
 
 Ambil dengan `gh run download <id-run> -n <nama berkas hasil run>`, **hanya dari run milik cabang repo ini** (job ini
 tidak berjalan untuk PR dari fork; installer dari run lain bukan installer resmi). Versi persis: Actions → **ci** → Run

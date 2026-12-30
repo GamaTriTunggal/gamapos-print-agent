@@ -7,7 +7,8 @@
 ' tempat (agen pertama baru menyala, dan pemeriksaan tiap menit). Sejak DA-11 termasuk di
 ' dalamnya: agen yang baru menyalakan jendela GamaPOS tidak memasang pada nyala itu.
 '
-' Modul ini MURNI: tanpa Velopack, tanpa daftar proses Windows, tanpa jam, tanpa berkas.
+' Modul ini MURNI: tanpa pembaruan Velopack (yang dipakai dari pustakanya hanya pembanding nomor
+' versi, SemanticVersion), tanpa daftar proses Windows, tanpa jam, tanpa berkas.
 ' Faktanya dikumpulkan Updater.vb / InstallFolderProcesses.vb; di sini hanya keputusan,
 ' supaya teruji di ci/SchemaGateTests (.NET 8) dan ci/UpdateGateNet48Tests (.NET Framework
 ' 4.8, runtime agen) — berbagi berkas, pola StatusModel.vb.
@@ -16,6 +17,7 @@ Option Explicit On
 
 Imports System
 Imports System.Collections.Generic
+Imports Velopack
 
 ' Kapan syarat pasang ditanyakan.
 Friend Enum UpdateApplyTrigger
@@ -34,7 +36,7 @@ Friend Enum UpdateApplyDecision
     DownloadInProgress      ' unduhan/pembaruan Update.exe sedang berjalan
     SetupRunning            ' Pasang otomatis driver sedang berjalan
     NotIdle                 ' agen belum menganggur selama RequiredIdle
-    WindowOpenedAtStartup   ' baru menyala DAN proses ini sendiri baru menyalakan jendela GamaPOS: tidak memasang pada nyala ini
+    WindowOpenedAtStartup   ' baru menyala DAN jendela GamaPOS baru dibuka pada nyala ini: tidak memasang
     ProcessScanFailed       ' pemeriksaan berkala: daftar proses tidak terbaca, tidak tahu = tidak memasang
     OtherProcessRunning     ' ada program LAIN yang hidup dari folder pemasangan
 End Enum
@@ -51,8 +53,8 @@ Friend NotInheritable Class UpdateApplyFacts
     Friend Property DownloadInProgress As Boolean
     Friend Property SetupRunning As Boolean
     Friend Property IdleTime As TimeSpan
-    ' Proses ini sendiri menyalakan jendela GamaPOS saat menyala (ikon diklik selagi agen mati, DA-11).
-    ' Tanpa exe jendela di paket selalu False.
+    ' Jendela GamaPOS baru dibuka pada nyala ini: dinyalakan proses ini (ikon diklik selagi agen mati,
+    ' DA-11), atau jendelalah yang menyalakan proses ini (DA-31). Tanpa exe jendela di paket selalu False.
     Friend Property WindowOpenedAtStartup As Boolean
     Friend Property ProcessScanOk As Boolean
     Friend Property OtherProcessCount As Integer
@@ -93,7 +95,7 @@ Friend NotInheritable Class UpdateApplyRequest
         End Get
     End Property
 
-    ' Proses ini sendiri menyalakan jendela GamaPOS pada nyala ini (hanya mungkin True saat Startup).
+    ' Jendela GamaPOS baru dibuka pada nyala ini (hanya mungkin True saat Startup).
     Friend ReadOnly Property WindowOpenedAtStartup As Boolean
         Get
             Return _windowOpenedAtStartup
@@ -112,7 +114,8 @@ Friend NotInheritable Class UpdateApplyRequest
 
     ' Nyala agen pertama, dalam urutan yang tidak boleh berubah:
     '   1. jendela GamaPOS dinyalakan HANYA bila keputusannya "buka" (WindowLaunchGate.ShouldOpenWindow);
-    '   2. hasilnya (berhasil dinyalakan atau tidak) menjadi tanda pada permintaan;
+    '   2. hasilnya (berhasil dinyalakan atau tidak) menjadi tanda pada permintaan; agen yang dinyalakan
+    '      jendela (DA-31) membawa tanda yang sama, karena jendelanya sudah terbuka;
     '   3. BARU pintu pasang ditanya, dengan permintaan itu.
     ' Dibalik (pasang dulu) = paket menunggu terpasang pada klik ikon dan jendelanya tidak pernah terbuka;
     ' tanda yang tidak diteruskan = Velopack menutup jendela yang baru dibuka; tanda tanpa jendela = nyala
@@ -120,7 +123,8 @@ Friend NotInheritable Class UpdateApplyRequest
     ' Updater.TryApplyWhenSafe; di uji keduanya tiruan.
     Friend Shared Function RunPrimaryStartup(windowDecision As WindowLaunchDecision, launchWindow As Func(Of Boolean),
                                              applyWhenSafe As Func(Of UpdateApplyRequest, UpdateApplyDecision)) As UpdateApplyDecision
-        Dim opened As Boolean = WindowLaunchGate.ShouldOpenWindow(windowDecision) AndAlso launchWindow()
+        Dim opened As Boolean = windowDecision = WindowLaunchDecision.SkipStartedByWindow OrElse
+            (WindowLaunchGate.ShouldOpenWindow(windowDecision) AndAlso launchWindow())
         Return applyWhenSafe(New UpdateApplyRequest(UpdateApplyTrigger.Startup, opened))
     End Function
 End Class
@@ -301,6 +305,24 @@ Friend Module UpdateGate
     Friend Function IsHeldVersion(heldVersion As String, pendingVersion As String) As Boolean
         If String.IsNullOrWhiteSpace(heldVersion) OrElse String.IsNullOrWhiteSpace(pendingVersion) Then Return False
         Return String.Equals(heldVersion.Trim(), pendingVersion.Trim(), StringComparison.OrdinalIgnoreCase)
+    End Function
+
+    ' P-1217: pemeriksaan ke sumber pembaruan BERHASIL. Apakah paket terunduh yang menunggu ini tidak lagi
+    ' ditawarkan sumber (ditarik atau digantikan), sehingga dibuang dan tidak pernah dipasang?
+    '   - Sumber tidak menawarkan versi di atas versi terpasang (`offeredVersion` kosong): ya.
+    '   - Sumber menawarkan versi X: ya bila versi paketnya BUKAN X. Lebih tinggi = sudah tidak ada di sumber
+    '     (Velopack selalu menawarkan yang tertinggi). Lebih rendah = digantikan X, dan mungkin rilis cacat
+    '     yang ditarik; Velopack baru membuangnya sesudah unduhan X SELESAI, jadi unduhan yang gagal akan
+    '     membiarkannya terpasang.
+    ' Pembanding = SemanticVersion Velopack, sama dengan yang memilih paket menunggu.
+    ' Teks versi yang tidak terbaca = tidak dibuang.
+    Friend Function IsWithdrawnPackage(pendingVersion As String, offeredVersion As String) As Boolean
+        If String.IsNullOrWhiteSpace(pendingVersion) Then Return False
+        If String.IsNullOrWhiteSpace(offeredVersion) Then Return True
+        Dim pending As SemanticVersion = Nothing
+        Dim offered As SemanticVersion = Nothing
+        If Not SemanticVersion.TryParse(pendingVersion, pending) OrElse Not SemanticVersion.TryParse(offeredVersion, offered) Then Return False
+        Return pending.CompareTo(offered) <> 0
     End Function
 
     ' Selisih dua bacaan penghitung waktu tetap (Stopwatch.GetTimestamp) sebagai lama waktu. Lama

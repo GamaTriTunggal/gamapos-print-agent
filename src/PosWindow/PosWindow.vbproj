@@ -1,9 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Jendela GamaPOS PERCOBAAN (papan gamapos-go-2 board-desktop-app, Tahap 2, DA-10).
-       Program kedua di paket yang sama dengan agen cetak (pack.ps1 -ExtraProjects); program utama
-       paket tetap agen. Proyek ini TIDAK memuat Velopack dan tidak menjalankan siklus hidupnya
-       (dijaga langkah CI "Satu pintu pasang pembaruan"). Tidak dirilis ke toko. -->
+  <!-- Jendela GamaPOS (papan gamapos-go-2 board-desktop-app, DA-30). Program kedua di paket yang sama
+       dengan agen cetak (pack.ps1); program utama paket tetap agen. Proyek ini TIDAK memuat Velopack
+       dan tidak menjalankan siklus hidupnya (dijaga langkah CI "Satu pintu pasang pembaruan"). -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net48</TargetFramework>
@@ -44,6 +43,11 @@
     <!-- Kontrol WebView2 resmi Microsoft. Versi stabil yang catatan rilisnya menyebut Runtime 159
          (mesin uji berisi Runtime 159.0.4402.78): semua API di SDK ini ada di Runtime itu. -->
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Nama dan jalur yang harus sama di kedua program paket. -->
+    <Compile Include="..\SpikeTransport\SharedInstall.vb" Link="SharedInstall.vb" />
   </ItemGroup>
 
   <ItemGroup>

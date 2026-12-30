@@ -9,6 +9,7 @@ Option Explicit On
 
 Imports System
 Imports System.Collections.Generic
+Imports System.IO
 Imports System.Runtime.InteropServices
 
 Module WindowLaunchTests
@@ -19,8 +20,9 @@ Module WindowLaunchTests
         CheckEveryCombination()
         CheckBoardTable()
         CheckAutoStartCommand()
-        Console.WriteLine("Window launch gate (DA-11) on " & RuntimeInformation.FrameworkDescription &
-                          ": every fact combination, the seven board rows, and the autostart entry with and without the window passed (not a Windows run).")
+        CheckWindowData()
+        Console.WriteLine("Window launch gate (DA-11, DA-31) on " & RuntimeInformation.FrameworkDescription &
+                          ": every fact combination, the seven board rows, the autostart entry with and without the window, and window data kept outside the install folder and removed on uninstall (real files) passed (not a Windows run).")
     End Sub
 
     Private Function Facts(installed As Boolean, restarted As Boolean, firstRun As Boolean, ParamArray extra As String()) As WindowLaunchFacts
@@ -41,6 +43,7 @@ Module WindowLaunchTests
             New String() {"   "},
             New String() {"--autostart"},
             New String() {"--AutoStart"},
+            New String() {"--started-by-window"},
             New String() {"--update-attempted=1.6.1"},
             New String() {"--UPDATE-ATTEMPTED=1.6.0-trial.9.2"},
             New String() {"--update-attempted="},
@@ -82,9 +85,9 @@ Module WindowLaunchTests
                 Next
             Next
         Next
-        ' 2 x 2 x 2 x 17 = 136; yang membuka: exe ada, bukan nyala ulang, tiga set tanpa argumen
+        ' 2 x 2 x 2 x 18 = 144; yang membuka: exe ada, bukan nyala ulang, tiga set tanpa argumen
         ' (kosong, "", spasi) x dua nilai nyala pertama = 6.
-        If total <> 136 OrElse opened <> 6 Then
+        If total <> 144 OrElse opened <> 6 Then
             Throw New InvalidOperationException("Jumlah kombinasi keputusan jendela berubah: " & total & " / " & opened)
         End If
         If DecideWindowLaunch(Nothing) <> WindowLaunchDecision.SkipWindowNotInstalled OrElse
@@ -109,6 +112,7 @@ Module WindowLaunchTests
             ("agen 1.5.1 diperbarui: dinyalakan ulang Velopack tanpa argumen", Facts(True, True, False), WindowLaunchDecision.SkipRestartedByUpdater),
             ("kait pasang Velopack", Facts(True, False, False, "--veloapp-install", "1.6.0"), WindowLaunchDecision.SkipLifecycleHook),
             ("kait copot Velopack", Facts(True, False, False, "--veloapp-uninstall", "1.6.0"), WindowLaunchDecision.SkipLifecycleHook),
+            ("jendela dibuka selagi agen mati (DA-31)", Facts(True, False, False, "--started-by-window"), WindowLaunchDecision.SkipStartedByWindow),
             ("argumen lain", Facts(True, False, False, "--hold"), WindowLaunchDecision.SkipOtherArgument),
             ("masuk Windows sesudah pembaruan yang dipasang saat menyala", Facts(True, True, False, "--autostart"), WindowLaunchDecision.SkipRestartedByUpdater),
             ("paket tanpa jendela, ikon diklik", Facts(False, False, False), WindowLaunchDecision.SkipWindowNotInstalled),
@@ -120,6 +124,48 @@ Module WindowLaunchTests
             End If
         Next
         If WindowExeName <> "GamaPOS.exe" Then Throw New InvalidOperationException("Nama exe jendela berubah: " & WindowExeName)
+        ' Yang dipakai jendela untuk menemukan dan menyalakan agen; kunci agen sama dengan agen 1.0.0 ke atas.
+        If SharedInstall.AgentExeName <> "GamaPrintAgent.SpikeTransport.exe" OrElse
+           SharedInstall.AgentInstanceMutexName <> "GamaPrintAgent_SingleInstance_9111" OrElse
+           SharedInstall.StartedByWindowArgument <> "--started-by-window" Then
+            Throw New InvalidOperationException("Nama exe, kunci, atau argumen agen berubah.")
+        End If
+    End Sub
+
+    ' Folder data jendela (login kasir): di luar folder pemasangan, dan dihapus utuh saat aplikasi dicopot.
+    Private Sub CheckWindowData()
+        Dim profile As String = Path.Combine(Path.GetTempPath(), "gamapos-window-data-" & Guid.NewGuid().ToString("N"))
+        Dim root As String = Path.Combine(profile, "GamaPOS")
+        Dim data As String = Path.Combine(root, "window")
+        If SharedInstall.WindowRoot(profile) <> root OrElse SharedInstall.WindowDataFolder(profile) <> data Then
+            Throw New InvalidOperationException("Letak folder data jendela berubah: " & SharedInstall.WindowDataFolder(profile))
+        End If
+        If SharedInstall.WindowDataFolder("") <> "" OrElse SharedInstall.WindowDataFolder(Nothing) <> "" OrElse
+           SharedInstall.RemoveWindowData("", TimeSpan.Zero) Then
+            Throw New InvalidOperationException("Folder profil yang tidak diketahui tidak boleh menghasilkan jalur.")
+        End If
+        Dim agentFile As String = Path.Combine(profile, "GamaPrintAgent", "printers.json")
+        Dim testSettings As String = Path.Combine(root, "window-test-settings.txt")
+        Try
+            Directory.CreateDirectory(Path.GetDirectoryName(agentFile))
+            File.WriteAllText(agentFile, "{}")
+            ' Setelan uji ada: hanya folder `window` yang hilang.
+            Directory.CreateDirectory(Path.Combine(data, "EBWebView", "Default"))
+            File.WriteAllText(Path.Combine(data, "EBWebView", "Default", "Cookies"), "x")
+            File.WriteAllText(testSettings, "start_url=https://staging.gamapos.id/")
+            If Not SharedInstall.RemoveWindowData(profile, TimeSpan.Zero) OrElse Directory.Exists(data) OrElse Not File.Exists(testSettings) Then
+                Throw New InvalidOperationException("Penghapusan folder data jendela salah (dengan setelan uji).")
+            End If
+            ' Di toko: induknya ikut hilang; diulang tanpa folder = tetap berhasil; data agen tidak tersentuh.
+            File.Delete(testSettings)
+            Directory.CreateDirectory(data)
+            If Not SharedInstall.RemoveWindowData(profile, TimeSpan.Zero) OrElse Directory.Exists(root) OrElse
+               Not SharedInstall.RemoveWindowData(profile, TimeSpan.Zero) OrElse Not File.Exists(agentFile) Then
+                Throw New InvalidOperationException("Penghapusan folder data jendela salah.")
+            End If
+        Finally
+            Directory.Delete(profile, True)
+        End Try
     End Sub
 
     Private Sub CheckAutoStartCommand()

@@ -1,9 +1,10 @@
 ' Jalur data jendela GamaPOS (DA-14, papan gamapos-go-2 `board-desktop-app`).
 '
-' Semuanya di %LOCALAPPDATA%\GamaPrintAgent\ — folder pemasangan Velopack sekaligus folder data agen.
-' Folder exe (`current\`) DIGANTI tiap pembaruan, jadi tidak ada yang disimpan di samping exe:
-' tempat simpan bawaan WebView2 (di samping exe) sengaja tidak dipakai, supaya login bertahan lintas
-' pembaruan. Karena masih di dalam folder pemasangan, data jendela ikut terhapus saat aplikasi dicopot.
+' Data WebView2 (login) di %LOCALAPPDATA%\GamaPOS\window\: bukan di samping exe (`current\` DIGANTI tiap
+' pembaruan) dan bukan di %LOCALAPPDATA%\GamaPrintAgent\ (dikosongkan Setup.exe yang dijalankan di atas
+' pemasangan lama). Saat aplikasi dicopot folder itu dihapus kait copot agen (SharedInstall.RemoveWindowData).
+' Setelan uji di sampingnya, supaya mesin uji tetap ke staging sejak nyala pertama sesudah Setup.exe.
+' Catatan jendela tetap bersama catatan agen di %LOCALAPPDATA%\GamaPrintAgent\logs\.
 Option Strict On
 Option Explicit On
 
@@ -15,25 +16,25 @@ Friend Module WindowPaths
 
     Friend Const TestSettingsFileName As String = "window-test-settings.txt"
 
-    Friend Function DataRoot() As String
-        Return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GamaPrintAgent")
+    Private Function LocalAppData() As String
+        Return Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)
     End Function
 
-    ' Folder data WebView2 (kuki login, simpanan halaman): %LOCALAPPDATA%\GamaPrintAgent\window\
+    ' Folder data WebView2 (kuki login, simpanan halaman).
     Friend Function UserDataFolder() As String
-        Dim folder As String = Path.Combine(DataRoot(), "window")
+        Dim folder As String = SharedInstall.WindowDataFolder(LocalAppData())
         Directory.CreateDirectory(folder)
         Return folder
     End Function
 
     Friend Function LogFolder() As String
-        Dim folder As String = Path.Combine(DataRoot(), "logs")
+        Dim folder As String = Path.Combine(LocalAppData(), "GamaPrintAgent", "logs")
         Directory.CreateDirectory(folder)
         Return folder
     End Function
 
     Friend Function TestSettingsPath() As String
-        Return Path.Combine(DataRoot(), TestSettingsFileName)
+        Return Path.Combine(SharedInstall.WindowRoot(LocalAppData()), TestSettingsFileName)
     End Function
 
     ' Setelan uji dibaca SEKALI saat jendela dinyalakan. Berkas tidak ada = semua bawaan. Berkas yang

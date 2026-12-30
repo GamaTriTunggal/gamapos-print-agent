@@ -2,7 +2,8 @@
 #
 # Memanggil pack.ps1 yang sama dengan alur rilis, lalu memeriksa hasilnya. TIDAK membuat rilis,
 # pre-release, atau tag: hasilnya hanya folder di disk, yang oleh workflow ci disimpan sebagai
-# berkas hasil run (actions/upload-artifact) dan diambil dengan `gh run download`.
+# berkas hasil run (actions/upload-artifact) dan diambil dengan `gh run download`. Isinya sama dengan paket
+# rilis: dua program, agen cetak dan jendela GamaPOS (DA-32).
 #
 # Tanpa -Version: TIGA paket dari cabang yang sama. Isi programnya sama (kode cabang ini, versi
 # assembly = <Version> vbproj, jadi /health melaporkan <Version>); yang berbeda hanya VERSI PAKET,
@@ -22,29 +23,11 @@
 #
 # Paket uji TIDAK PERNAH diunggah sebagai rilis: versi percobaan bukan versi yang tercatat di jurnal rilis.
 #
-# Paket PERCOBAAN jendela GamaPOS (Tahap 2 papan, DA-10/DA-11): pemanggilan yang sama dengan judul GamaPOS,
-# proyek jendela sebagai proyek tambahan, dan label "trial". Menurut aturan SemVer (label dibandingkan huruf
-# demi huruf) X.Y.Z-test.N.M < X.Y.Z-trial.N.M < X.Y.Z, jadi paket percobaan berada DI ATAS semua paket uji
-# berlabel "test" (dari run mana pun) dan tetap DI BAWAH rilis X.Y.Z sungguhan:
-#   .\ci\test-package.ps1 -Label trial -WithoutGithubPath -PackTitle "GamaPOS" `
-#       -ExtraProjects src/PosWindow/PosWindow.vbproj -MustContain GamaPOS.exe,Microsoft.Web.WebView2.Core.dll `
-#       -MustNotContain WebView2Loader.dll
-#
 # Pakai (Windows, dari mana saja; vpk sudah terpasang lewat ci\install-vpk.ps1):
 #   .\ci\test-package.ps1
 #   .\ci\test-package.ps1 -Version 1.6.5
 param(
-    [string]$Version = "",
-    [string]$PackTitle = "",
-    [string[]]$ExtraProjects = @(),
-    # Label pra-rilis versi paket: X.Y.Z-<label>.N.M. Huruf kecil dan angka, diawali huruf.
-    [string]$Label = "test",
-    # Tanpa paket ketiga (0.0.1-<label>.N.0, jalur GitHub Releases).
-    [switch]$WithoutGithubPath,
-    # Berkas (jalur relatif di dalam paket, pemisah "/") yang WAJIB ada di publish\ dan di paket penuh.
-    [string[]]$MustContain = @(),
-    # Berkas yang TIDAK boleh ada di publish\ maupun di paket penuh.
-    [string[]]$MustNotContain = @()
+    [string]$Version = ""
 )
 $ErrorActionPreference = "Stop"
 
@@ -52,15 +35,19 @@ $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 Set-Location $root   # pack.ps1 memakai jalur relatif dari akar repo
 
 $mainExe = "GamaPrintAgent.SpikeTransport.exe"
+# Berkas (jalur relatif di dalam paket, pemisah "/") yang WAJIB ada di publish\ dan di paket penuh: kedua program,
+# pustaka WebView2, dan pemuatnya untuk ketiga arsitektur.
+$mustContain = @($mainExe, "$mainExe.config", "GamaPOS.exe", "GamaPOS.exe.config",
+                 "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll",
+                 "runtimes/win-x64/native/WebView2Loader.dll", "runtimes/win-x86/native/WebView2Loader.dll",
+                 "runtimes/win-arm64/native/WebView2Loader.dll")
+# Berkas yang TIDAK boleh ada: pemuat lepas (hasil bangun bukan AnyCPU) dan yang tidak dipakai saat berjalan.
+$mustNotContain = @("WebView2Loader.dll", "Microsoft.Web.WebView2.Wpf.dll", "Microsoft.Web.WebView2.Core.xml")
 $proj = "src/SpikeTransport/SpikeTransport.vbproj"
 $declared = [regex]::Match((Get-Content $proj -Raw), '<Version>([^<]+)</Version>').Groups[1].Value
 $pattern = '^([0-9]+)\.([0-9]+)\.([0-9]+)$'
 if ($declared -notmatch $pattern) { throw "<Version> vbproj bukan X.Y.Z: '$declared'" }
 if ($Version -and $Version -notmatch $pattern) { throw "Versi paket uji bukan X.Y.Z: '$Version'" }
-if ($Label -cnotmatch '^[a-z][a-z0-9]*$') { throw "Label pra-rilis tidak sah: '$Label'" }
-# Judul paket yang diharapkan tertulis di dalam paket (bawaan pack.ps1 bila -PackTitle kosong).
-$expectedTitle = "Gama Print Agent"
-if ($PackTitle) { $expectedTitle = $PackTitle }
 # Pengenal taskbar pintasan paket harus sama dengan konstanta jendela GamaPOS (dibaca dari sumbernya).
 $windowRules = Get-Content "src/PosWindow/WindowRules.vb" -Raw
 $expectedAumid = [regex]::Match($windowRules, 'Friend Const TaskbarAppId As String = "([^"]+)"').Groups[1].Value
@@ -77,16 +64,16 @@ function New-TestPackage([string]$PackVersion, [string]$OutputDir, [bool]$Stamp)
     if (Test-Path $OutputDir) { Remove-Item $OutputDir -Recurse -Force }
     $packArgs = @{ Version = $PackVersion; OutputDir = $OutputDir }
     if ($Stamp) { $packArgs.StampVersion = $true }
-    if ($PackTitle) { $packArgs.PackTitle = $PackTitle }
-    if ($ExtraProjects.Count -gt 0) { $packArgs.ExtraProjects = $ExtraProjects }
     & (Join-Path $root "pack.ps1") @packArgs
 
     # Versi yang akan dilaporkan /health (versi assembly): versi paket bila dicap, selain itu <Version> vbproj.
     $expectedAssembly = $declared
     if ($Stamp) { $expectedAssembly = ($PackVersion -split '-', 2)[0] }
-    $assembly = [System.Reflection.AssemblyName]::GetAssemblyName((Join-Path $root "publish\$mainExe")).Version
-    $assemblyVersion = "{0}.{1}.{2}" -f $assembly.Major, $assembly.Minor, $assembly.Build
-    if ($assemblyVersion -ne $expectedAssembly) { throw "Versi assembly $assemblyVersion != $expectedAssembly (paket $PackVersion)" }
+    foreach ($exe in $mainExe, "GamaPOS.exe") {
+        $assembly = [System.Reflection.AssemblyName]::GetAssemblyName((Join-Path $root "publish\$exe")).Version
+        $assemblyVersion = "{0}.{1}.{2}" -f $assembly.Major, $assembly.Minor, $assembly.Build
+        if ($assemblyVersion -ne $expectedAssembly) { throw "Versi assembly $exe $assemblyVersion != $expectedAssembly (paket $PackVersion)" }
+    }
 
     # Yang dibutuhkan mesin uji: installer, paket penuh (DA-08 a), dan daftar rilis (DA-08 b).
     $setup = @(Get-ChildItem $OutputDir -Filter "*-Setup.exe")
@@ -121,7 +108,7 @@ function New-TestPackage([string]$PackVersion, [string]$OutputDir, [bool]$Stamp)
                         shortcutAumid = (Read-Meta "shortcutAumid") }
     Write-Host ("Isi paket: " + (($meta.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join "; "))
     if ($meta.id -cne "GamaPrintAgent") { throw "Pengenal paket bukan GamaPrintAgent: '$($meta.id)'" }
-    if ($meta.title -cne $expectedTitle) { throw "Judul paket '$($meta.title)' bukan '$expectedTitle'" }
+    if ($meta.title -cne "GamaPOS") { throw "Judul paket '$($meta.title)' bukan 'GamaPOS'" }
     if ($meta.version -cne $PackVersion) { throw "Versi di dalam paket '$($meta.version)' bukan '$PackVersion'" }
     if ($meta.mainExe -cne $mainExe) { throw "Program utama paket '$($meta.mainExe)' bukan agen ($mainExe)" }
     if ($meta.runtimeDependencies -cne "net48") { throw "Prasyarat paket '$($meta.runtimeDependencies)' bukan 'net48' saja" }
@@ -132,13 +119,13 @@ function New-TestPackage([string]$PackVersion, [string]$OutputDir, [bool]$Stamp)
     if ($meta.shortcutAumid -cne $expectedAumid) { throw "Pengenal taskbar pintasan paket '$($meta.shortcutAumid)' bukan '$expectedAumid'" }
     $published = @(Get-ChildItem (Join-Path $root "publish") -Recurse -File | ForEach-Object { $_.FullName.Substring((Join-Path $root "publish").Length + 1).Replace('\', '/') } | Sort-Object)
     Write-Host "Isi publish\ ($($published.Count)): $($published -join ', ')"
-    foreach ($needed in @($mainExe) + $MustContain) {
+    foreach ($needed in $mustContain) {
         $relative = $needed.Replace('\', '/')
         if (-not (Test-Path (Join-Path $root ("publish\" + $relative.Replace('/', '\'))))) { throw "publish\ tidak memuat $relative" }
         $inPackage = @($names | Where-Object { $_ -ceq "lib/app/$relative" })
         if ($inPackage.Count -ne 1) { throw "Paket $($full[0].Name) tidak memuat lib/app/$relative" }
     }
-    foreach ($unwanted in $MustNotContain) {
+    foreach ($unwanted in $mustNotContain) {
         $relative = $unwanted.Replace('\', '/')
         if ($published -ccontains $relative) { throw "publish\ memuat $relative, yang tidak boleh ada" }
         if (@($names | Where-Object { $_ -ceq "lib/app/$relative" }).Count -ne 0) { throw "Paket $($full[0].Name) memuat lib/app/$relative, yang tidak boleh ada" }
@@ -158,14 +145,12 @@ if ($Version) {
     New-TestPackage $Version "Releases" $true
     $first = $Version
 } else {
-    $first  = "$declared-$Label.$run.1"
-    $second = "$declared-$Label.$run.2"
+    $first  = "$declared-test.$run.1"
+    $second = "$declared-test.$run.2"
+    $third  = "0.0.1-test.$run.0"
     New-TestPackage $first  "Releases" $false
     New-TestPackage $second "Releases-next" $false
-    if (-not $WithoutGithubPath) {
-        $third = "0.0.1-$Label.$run.0"
-        New-TestPackage $third "Releases-github-path" $false
-    }
+    New-TestPackage $third "Releases-github-path" $false
 }
 
 # Nama berkas hasil run untuk langkah unggah workflow.

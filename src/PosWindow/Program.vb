@@ -1,4 +1,4 @@
-' Jendela GamaPOS PERCOBAAN (papan gamapos-go-2 `board-desktop-app`, Tahap 2, DA-10).
+' Jendela GamaPOS (papan gamapos-go-2 `board-desktop-app`, DA-30).
 '
 ' Program kecil .NET Framework 4.8 yang menampilkan halaman GamaPOS lewat WebView2. Tidak berisi
 ' logika bisnis (keputusan 1 papan): hanya alamat situs dan aturan jendela. Program tersendiri dari
@@ -97,6 +97,9 @@ Module Program
                 WindowLog.Write("pengenal taskbar tidak terpasang, kode 0x" & taskbarResult.ToString("X8") &
                                 If(taskbarResult = 0, If(taskbarId = "", " (tidak terbaca balik)", " (terbaca balik berbeda)"), ""))
             End If
+
+            ' DA-31: agen mati → dinyalakan, sebelum WebView2 diperiksa (GamaPOS di browser biasa pun butuh agen).
+            AgentStarter.EnsureRunning()
 
             ' Pustaka pemuat WebView2 milik paket ini dimuat dulu, dari jalur penuh (bukan lewat PATH).
             If Not RuntimeSetup.LoadOwnLoader() Then

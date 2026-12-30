@@ -34,7 +34,7 @@ Module AutoStart
         End Try
     End Sub
 
-    ' Hapus pendaftaran (mis. saat uninstall).
+    ' Hapus pendaftaran saat aplikasi dicopot (kait copot Velopack di Program.Main).
     Public Sub Disable()
         Try
             Using k = Registry.CurrentUser.OpenSubKey(RunSubKey, writable:=True)

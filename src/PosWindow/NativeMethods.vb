@@ -37,6 +37,38 @@ Friend Module NativeMethods
     Friend Function ShowWindow(window As IntPtr, command As Integer) As <MarshalAs(UnmanagedType.Bool)> Boolean
     End Function
 
+    ' Letak, ukuran, dan keadaan (biasa/diperbesar) satu jendela, termasuk ukuran biasa di balik jendela
+    ' yang sedang diperbesar. Dipakai untuk kembali persis dari layar penuh.
+    <StructLayout(LayoutKind.Sequential)>
+    Friend Structure WINDOWPLACEMENT
+        Public length As Integer
+        Public flags As Integer
+        Public showCmd As Integer
+        Public minX As Integer
+        Public minY As Integer
+        Public maxX As Integer
+        Public maxY As Integer
+        Public normalLeft As Integer
+        Public normalTop As Integer
+        Public normalRight As Integer
+        Public normalBottom As Integer
+    End Structure
+
+    <DllImport("user32.dll", SetLastError:=True)>
+    Private Function GetWindowPlacement(window As IntPtr, ByRef placement As WINDOWPLACEMENT) As <MarshalAs(UnmanagedType.Bool)> Boolean
+    End Function
+
+    <DllImport("user32.dll", SetLastError:=True)>
+    Friend Function SetWindowPlacement(window As IntPtr, ByRef placement As WINDOWPLACEMENT) As <MarshalAs(UnmanagedType.Bool)> Boolean
+    End Function
+
+    ' Nothing bila tidak terbaca.
+    Friend Function ReadPlacement(window As IntPtr) As WINDOWPLACEMENT?
+        Dim placement As New WINDOWPLACEMENT With {.length = Marshal.SizeOf(GetType(WINDOWPLACEMENT))}
+        If Not GetWindowPlacement(window, placement) Then Return Nothing
+        Return placement
+    End Function
+
     <DllImport("shell32.dll", CharSet:=CharSet.Unicode, ExactSpelling:=True)>
     Private Function SetCurrentProcessExplicitAppUserModelID(<MarshalAs(UnmanagedType.LPWStr)> appId As String) As Integer
     End Function

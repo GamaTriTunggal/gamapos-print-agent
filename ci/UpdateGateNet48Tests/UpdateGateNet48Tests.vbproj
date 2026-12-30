@@ -28,6 +28,7 @@
     <Compile Include="../SchemaGateTests/WindowLaunchTests.vb" Link="WindowLaunchTests.vb" />
     <Compile Include="../SchemaGateTests/WindowRulesTests.vb" Link="WindowRulesTests.vb" />
     <Compile Include="../../src/SpikeTransport/WindowLaunchGate.vb" Link="WindowLaunchGate.vb" />
+    <Compile Include="../../src/SpikeTransport/SharedInstall.vb" Link="SharedInstall.vb" />
     <Compile Include="../../src/PosWindow/WindowRules.vb" Link="WindowRules.vb" />
   </ItemGroup>
 </Project>

@@ -50,8 +50,8 @@ Friend NotInheritable Class WindowContext
         End Get
     End Property
 
-    ' Lingkungan WebView2 bersama. Folder datanya %LOCALAPPDATA%\GamaPrintAgent\window\ (DA-14):
-    ' bawaan WebView2 adalah folder di samping exe, yang diganti tiap pembaruan.
+    ' Lingkungan WebView2 bersama. Folder datanya di WindowPaths.UserDataFolder (DA-14): bawaan WebView2
+    ' adalah folder di samping exe, yang diganti tiap pembaruan.
     Friend Function EnvironmentAsync() As Task(Of CoreWebView2Environment)
         If _environmentTask Is Nothing OrElse _environmentTask.IsFaulted OrElse _environmentTask.IsCanceled Then
             _environmentTask = CreateEnvironmentAsync()
@@ -60,7 +60,9 @@ Friend NotInheritable Class WindowContext
     End Function
 
     Private Async Function CreateEnvironmentAsync() As Task(Of CoreWebView2Environment)
-        Dim options As New CoreWebView2EnvironmentOptions()
+        ' Bahasa tampilan browser: kotak unduhan, dialog cetak, tombol pilih berkas, menu klik kanan. Ikut
+        ' menentukan Accept-Language dan navigator.language; pengenal browser (User-Agent) tidak memuat bahasa.
+        Dim options As New CoreWebView2EnvironmentOptions() With {.Language = WindowRules.UiLanguage}
         ' DA-15 (setelan uji): pemeriksaan jaringan lokal WebView2 masih mati secara bawaan; dinyalakan
         ' dengan saklar fitur ini supaya jawaban izin jendela bisa diuji sebelum Microsoft menyalakannya.
         If _settings.LocalNetworkChecks Then options.AdditionalBrowserArguments = WindowRules.LocalNetworkChecksArgument

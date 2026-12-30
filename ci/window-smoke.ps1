@@ -1,19 +1,18 @@
-# Smoke jendela GamaPOS PERCOBAAN di CI (windows-latest). Tahap 2 papan gamapos-go-2 board-desktop-app.
+# Smoke jendela GamaPOS di CI (windows-latest). Papan gamapos-go-2 board-desktop-app, DA-33.
 #
 # Menyalakan GamaPOS.exe hasil build di desktop runner dan memeriksa hal yang bisa dibuktikan TANPA
-# masuk ke toko mana pun dan tanpa bergantung pada isi halaman:
+# masuk ke toko mana pun dan tanpa bergantung pada isi halaman. Programnya sama persis dengan yang
+# dirilis; setelan uji (start_url) mengalihkannya ke staging, jadi runner tidak pernah membuka produksi:
 #   1. komputer tanpa WebView2 (ditiru lewat setelan uji, atau sungguhan bila runner tidak punya):
-#      pesan dengan dua tombol tampil, komponen WebView2 tidak dibuat, program tidak berhenti dengan galat;
+#      pesan dengan dua tombol tampil, komponen WebView2 tidak dibuat, program tidak berhenti dengan
+#      galat. Alamat uji di nyala ini sengaja di luar gamapos.id: catatan jendela harus menulisnya
+#      ditolak, dan host utamanya kembali ke bawaan (app.gamapos.id; tidak ada halaman yang dibuka);
 #   2. jendela terbuka dengan judul yang menyebut staging; proses WebView2 memakai folder data
-#      %LOCALAPPDATA%\GamaPrintAgent\window\ (bukan folder di samping exe);
+#      %LOCALAPPDATA%\GamaPOS\window\ (bukan di samping exe, bukan di folder pemasangan agen);
 #   3. exe dinyalakan kedua kali: proses kedua keluar, jendela tetap satu;
 #   4. proses WebView2 dimatikan paksa: jendela tetap hidup dan membuat ulang komponennya;
 #   5. tombol tutup: program berakhir dengan rapi;
-#   6. alamat uji di luar gamapos.id ditolak (judul menandainya) dan saklar pemeriksaan jaringan lokal
-#      sampai ke proses WebView2;
-#   7. alamat uji ke host PRODUKSI ditolak jendela percobaan: jendela tetap menampilkan staging (pagar
-#      papan: dari mesin uji tidak pernah masuk produksi). Judul memuat host halaman yang sedang tampil,
-#      dan dibaca sesudah halaman pertama BERHASIL dimuat (dituntut dari catatan jendela);
+#   6. saklar pemeriksaan jaringan lokal sampai ke proses WebView2;
 #   8. pembuatan komponen WebView2 digagalkan dengan sengaja (setelan uji fail_view_starts): 2 kali =
 #      jendela mencoba lagi sendiri dan terbuka tanpa tindakan pengguna; 4 kali = sesudah tiga
 #      percobaan ulang pengguna ditanya "Coba lagi / Tutup", dan "Coba lagi" membuka halamannya.
@@ -21,12 +20,17 @@
 #      jendela mencoba lagi sendiri dengan lingkungan WebView2 yang dibuat ulang, dan halamannya dimuat;
 #   9. tombol "Pasang WebView2" dijalankan lewat kode produk: pemasang resmi terunduh, tanda tangan
 #      Microsoft lolos, pemasang dijalankan dengan "/silent /install", kode keluarnya dicatat. Runner
-#      sudah punya WebView2, jadi ini BUKAN bukti pemasangan dari keadaan kosong.
+#      sudah punya WebView2, jadi ini BUKAN bukti pemasangan dari keadaan kosong;
+#  10. kedua program di satu folder, agen mati: jendela dibuka langsung dan agen menyala, tepat satu
+#      (DA-31). Agen dimatikan selagi jendela terbuka: tidak dinyalakan lagi. Lalu jendela dimatikan
+#      paksa dan exe agen langsung dijalankan seperti Update.exe menjalankannya saat aplikasi dicopot
+#      (--veloapp-uninstall): catatan nyala otomatis dan folder data jendela hilang.
 # Di akhir: pengenal taskbar terpasang di TIAP nyala (satu baris catatan per nyala, dituntut jumlahnya).
-# Yang TIDAK dibuktikan di sini: tombol kasir, login, cetak, bayar, ikon, dan pembaruan (mesin uji).
+# Yang TIDAK dibuktikan di sini: tombol kasir, login, cetak, bayar, layar penuh, menu klik kanan, ikon,
+# Setup.exe, dan pembaruan (mesin uji).
 # Halaman yang dibuka hanya halaman masuk staging; tidak ada yang diketik atau diklik di halaman.
 #
-# "Halaman dimuat" di langkah 7, 8, dan 9 berarti catatan jendela memuat "halaman pertama dimuat": baris
+# "Halaman dimuat" di langkah 8 dan 9 berarti catatan jendela memuat "halaman pertama dimuat": baris
 # itu hanya ditulis untuk navigasi yang BERHASIL ke halaman yang boleh tampil di jendela. Navigasi yang
 # selesai tanpa berhasil (staging tidak terjangkau dari runner, halaman galat WebView2, dibatalkan)
 # ditulis "halaman pertama gagal dimuat" dan membuat langkah-langkah itu GAGAL. Jadi smoke ini merah
@@ -34,19 +38,23 @@
 #
 # Berkas ini sengaja ASCII saja (dijalankan Windows PowerShell 5.1).
 #
-# Pakai: .\ci\window-smoke.ps1 -Exe .\src\PosWindow\bin\Release\net48\GamaPOS.exe -OutDir window-smoke
+# Pakai: .\ci\window-smoke.ps1 -Exe .\src\PosWindow\bin\Release\net48\GamaPOS.exe `
+#            -AgentDir .\src\SpikeTransport\bin\Release\net48 -OutDir window-smoke
 param(
     [Parameter(Mandatory = $true)][string]$Exe,
+    [Parameter(Mandatory = $true)][string]$AgentDir,
     [string]$OutDir = "window-smoke"
 )
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 
 $exePath  = (Resolve-Path $Exe).Path
-$dataDir  = Join-Path $env:LOCALAPPDATA "GamaPrintAgent"
+$dataDir  = Join-Path $env:LOCALAPPDATA "GamaPOS"
 $settings = Join-Path $dataDir "window-test-settings.txt"
 $userData = Join-Path $dataDir "window"
-$logDir   = Join-Path $dataDir "logs"
+$logDir   = Join-Path $env:LOCALAPPDATA "GamaPrintAgent\logs"
+$agentName = "GamaPrintAgent.SpikeTransport"
+$staging  = "start_url=https://staging.gamapos.id/"
 New-Item -ItemType Directory -Force -Path $dataDir, $OutDir | Out-Null
 $script:fail = @()
 # Hal yang disengaja BUKAN kegagalan uji tetapi juga tidak terbukti di run ini; dicetak ulang di akhir.
@@ -93,10 +101,11 @@ function Start-Window([switch]$Second) {
 # Proses WebView2 milik jendela ini: baris perintahnya memuat folder data jendela.
 function Get-ViewProcesses {
     @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" -ErrorAction SilentlyContinue |
-        Where-Object { $_.CommandLine -and $_.CommandLine -like "*GamaPrintAgent\window*" })
+        Where-Object { $_.CommandLine -and $_.CommandLine -like "*GamaPOS\window*" })
 }
 
 function Stop-Everything {
+    Get-Process -Name $agentName -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Kill() } catch { } }
     Get-WindowProcesses | ForEach-Object { try { $_.Kill() } catch { } }
     Get-ViewProcesses | ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } catch { } }
     [void](Wait-Until { (Get-WindowProcesses).Count -eq 0 -and (Get-ViewProcesses).Count -eq 0 } 20)
@@ -246,7 +255,7 @@ function Close-Gracefully($Process, [string]$What) {
     }
 }
 
-$trialTitle = "GamaPOS percobaan: staging.gamapos.id"
+$testTitle = "GamaPOS uji: staging.gamapos.id"
 
 try {
     Stop-Everything
@@ -255,7 +264,8 @@ try {
     Write-Host "WebView2 Runtime di runner: $(if ($runtime) { $runtime } else { '(tidak ada)' })"
 
     # ---- 1) Komputer tanpa WebView2 (DA-25) -------------------------------------------------------
-    if ($runtime) { Set-TestSettings @("simulate_missing_webview2=1") } else { Set-TestSettings $null }
+    $badStart = "start_url=https://staging.gamapos.id.example.com/"
+    if ($runtime) { Set-TestSettings @($badStart, "simulate_missing_webview2=1") } else { Set-TestSettings @($badStart) }
     $missing = Start-Window
     if (Wait-Until { (Get-Title $missing) -eq "GamaPOS" } 45) {
         Ok "tanpa WebView2$(if ($runtime) { ' (ditiru)' }): pesan tampil"
@@ -268,6 +278,8 @@ try {
     if (($buttons -contains "Pasang WebView2") -and ($buttons -contains "Buka di browser")) { Ok "pesan punya dua tombol: Pasang WebView2, Buka di browser" }
     else { Fail "tombol pesan tanpa WebView2 tidak lengkap: $($buttons -join ' | ')" }
     if ($missing.HasExited) { Fail "program berhenti saat WebView2 tidak ada (kode $($missing.ExitCode))" }
+    if ((Get-WindowLog) -match "menyala; host utama app\.gamapos\.id; setelan uji ada \(alamat: Rejected") { Ok "alamat uji di luar gamapos.id ditolak, host utama kembali ke bawaan" }
+    else { Fail "catatan jendela tidak menulis alamat uji yang ditolak dengan host utama bawaan" }
     if ((Get-ViewProcesses).Count -ne 0) { Fail "komponen WebView2 dibuat walau dianggap tidak ada" } else { Ok "komponen WebView2 tidak dibuat" }
     if (-not $missing.HasExited) { Close-Gracefully $missing "pesan tanpa WebView2" }
     Stop-Everything
@@ -284,18 +296,19 @@ try {
     }
 
     # ---- 2) Jendela terbuka, folder data di tempat yang benar (DA-10, DA-14) ----------------------
-    Set-TestSettings $null
+    Set-TestSettings @($staging)
     $window = Start-Window
-    if (Wait-Until { (Get-Title $window) -like "*$trialTitle*" } 60) { Ok "jendela terbuka, judul: '$(Get-Title $window)'" }
+    if (Wait-Until { (Get-Title $window) -like "*$testTitle*" } 60) { Ok "jendela terbuka, judul: '$(Get-Title $window)'" }
     else { Fail "jendela tidak terbuka dengan judul staging (judul: '$(Get-Title $window)', hidup: $(-not $window.HasExited))" }
     if (Wait-Until { (Get-ViewProcesses).Count -ge 1 } 60) { Ok "proses WebView2 hidup dengan folder data jendela ($((Get-ViewProcesses).Count) proses)" }
     else { Fail "tidak ada proses WebView2 yang memakai folder data jendela" }
     if (Test-Path (Join-Path $userData "EBWebView")) { Ok "folder data: $userData\EBWebView" } else { Fail "folder data $userData\EBWebView tidak terbentuk" }
     $beside = @(Get-ChildItem (Split-Path $exePath) -Directory -Filter "*.WebView2" -ErrorAction SilentlyContinue)
+    if (Test-Path (Join-Path $env:LOCALAPPDATA "GamaPrintAgent\window")) { Fail "ada folder data jendela di dalam folder pemasangan agen" }
     if ($beside.Count -ne 0) { Fail "ada folder data WebView2 di samping exe: $($beside.Name -join ', ')" } else { Ok "tidak ada folder data di samping exe" }
     # Nyala pertama WebView2 dengan folder data baru lambat di runner: tunggu halaman pertama selesai,
     # berhasil atau gagal (paling lama semenit), supaya potret layar memuat halamannya. Bukan syarat
-    # lulus di langkah ini; halaman yang BERHASIL dimuat dituntut di langkah 7, 8, dan 9.
+    # lulus di langkah ini; halaman yang BERHASIL dimuat dituntut di langkah 8 dan 9.
     [void](Wait-Until { (Get-WindowLog) -match "$pageLoaded|$pageFailed" } 60)
     Start-Sleep -Seconds 2
     Save-Screen "2-jendela-terbuka.png"
@@ -345,39 +358,13 @@ try {
     if (-not $window.HasExited) { Close-Gracefully $window "jendela" }
     Stop-Everything
 
-    # ---- 6) Alamat uji di luar gamapos.id ditolak; saklar pemeriksaan jaringan lokal --------------
-    Set-TestSettings @("start_url=https://staging.gamapos.id.example.com/", "local_network_checks=1")
-    $rejected = Start-Window
-    if (Wait-Until { (Get-Title $rejected) -like "*$trialTitle (alamat uji ditolak)*" } 60) { Ok "alamat uji di luar gamapos.id ditolak, jendela tetap membuka staging: '$(Get-Title $rejected)'" }
-    else { Fail "judul tidak menandai alamat uji yang ditolak: '$(Get-Title $rejected)'" }
+    # ---- 6) Saklar pemeriksaan jaringan lokal ------------------------------------------------------
+    Set-TestSettings @($staging, "local_network_checks=1")
+    $checked = Start-Window
     if (Wait-Until { @(Get-ViewProcesses | Where-Object { $_.CommandLine -like "*msWebViewAllowLocalNetworkAccessChecks*" }).Count -ge 1 } 60) {
         Ok "saklar pemeriksaan jaringan lokal sampai ke proses WebView2"
     } else { Fail "saklar pemeriksaan jaringan lokal tidak terlihat di proses WebView2" }
-    Save-Screen "6-alamat-uji-ditolak.png"
-    if (-not $rejected.HasExited) { Close-Gracefully $rejected "jendela (alamat uji ditolak)" }
-    Stop-Everything
-
-    # ---- 7) Alamat uji ke host PRODUKSI ditolak jendela percobaan (pagar papan) -------------------
-    # Judul memuat host halaman yang SEDANG tampil, jadi judul sesudah halaman dimuat adalah buktinya.
-    Set-TestSettings @("start_url=https://app.gamapos.id/")
-    $pagesBeforeFenced = Get-LogCount $pageLoaded
-    $fenced = Start-Window
-    if (Wait-Until { (Get-Title $fenced) -like "*$trialTitle (alamat uji ditolak)*" } 60) { Ok "alamat uji ke host produksi ditolak: '$(Get-Title $fenced)'" }
-    else { Fail "alamat uji ke host produksi tidak ditolak (judul: '$(Get-Title $fenced)')" }
-    # Judul sudah ada sejak jendela dibuat; "sesudah halaman dimuat" baru benar bila catatan jendela
-    # bertambah satu "halaman pertama dimuat" untuk nyala ini (hanya ditulis untuk navigasi yang
-    # BERHASIL). Tanpa itu langkah ini gagal; halaman yang gagal dimuat tidak dihitung.
-    if (Wait-Until { (Get-LogCount $pageLoaded) -gt $pagesBeforeFenced } 90) {
-        Start-Sleep -Seconds 2
-        $fencedTitle = Get-Title $fenced
-        Write-Host "judul sesudah halaman dimuat: '$fencedTitle'"
-        if (($fencedTitle -like "*$trialTitle (alamat uji ditolak)*") -and ($fencedTitle -notlike "*app.gamapos.id*")) { Ok "sesudah halaman pertama berhasil dimuat, halaman yang tampil host staging, bukan host produksi" }
-        else { Fail "judul sesudah halaman dimuat tidak membuktikan penolakan host produksi: '$fencedTitle'" }
-    } else {
-        Fail "alamat produksi ditolak tetapi halaman pertama tidak berhasil dimuat dalam 90 detik: judul sesudah halaman dimuat tidak bisa diperiksa (judul: '$(Get-Title $fenced)')$(Get-PageFailureNote)"
-    }
-    Save-Screen "7-alamat-produksi-ditolak.png"
-    if (-not $fenced.HasExited) { Close-Gracefully $fenced "jendela (alamat produksi ditolak)" }
+    if (-not $checked.HasExited) { Close-Gracefully $checked "jendela (pemeriksaan jaringan lokal)" }
     Stop-Everything
 
     # ---- 8) Komponen WebView2 gagal dibuat: coba lagi sendiri, lalu pengguna ditanya ----------------
@@ -385,7 +372,7 @@ try {
     # proses itu); yang dibuktikan adalah jalur sesudahnya, yang sama untuk kegagalan sungguhan.
     # 8a) dua kegagalan: dua percobaan ulang sendiri (jeda 1 dan 2 detik), lalu halaman dimuat TANPA
     #     tindakan pengguna dan tanpa pesan.
-    Set-TestSettings @("fail_view_starts=2")
+    Set-TestSettings @($staging, "fail_view_starts=2")
     $mark = (Get-WindowLog).Length
     $retried = Start-Window
     $sinceMark = { $all = Get-WindowLog; if ($all.Length -gt $mark) { $all.Substring($mark) } else { "" } }
@@ -400,7 +387,7 @@ try {
         }
         $asked = @(Get-ProcessButtonNames $retried)
         if ($asked -contains "Coba lagi") { Fail "pesan 'Coba lagi' tampil walau jatah coba-lagi-sendiri belum habis" }
-        if ((Get-Title $retried) -notlike "*$trialTitle*") { Fail "judul sesudah coba-lagi-sendiri bukan staging: '$(Get-Title $retried)'" }
+        if ((Get-Title $retried) -notlike "*$testTitle*") { Fail "judul sesudah coba-lagi-sendiri bukan staging: '$(Get-Title $retried)'" }
     } else {
         Fail "komponen gagal dibuat 2 kali: jendela tidak berhasil memuat halaman dalam 120 detik (judul: '$(Get-Title $retried)', hidup: $(-not $retried.HasExited))$(Get-PageFailureNote)"
     }
@@ -410,7 +397,7 @@ try {
 
     # 8b) empat kegagalan: tiga percobaan ulang sendiri habis, kegagalan keempat ditanyakan ke pengguna
     #     ("Coba lagi" / "Tutup"); "Coba lagi" ditekan dan halaman dimuat.
-    Set-TestSettings @("fail_view_starts=4")
+    Set-TestSettings @($staging, "fail_view_starts=4")
     $mark = (Get-WindowLog).Length
     $exhausted = Start-Window
     $exhaustedClosable = $false
@@ -456,7 +443,7 @@ try {
     #     BARU (bukan memakai lagi yang lama), dan halamannya dimuat tanpa tindakan pengguna.
     #     Hitungannya sengaja "paling sedikit": membuat ulang komponen tepat sesudah komponen lama
     #     dibuang bisa gagal sesaat dengan sendirinya, dan itu ditanggung jatah coba-lagi yang sama.
-    Set-TestSettings @("fail_navigations=1")
+    Set-TestSettings @($staging, "fail_navigations=1")
     $mark = (Get-WindowLog).Length
     $navigated = Start-Window
     $navigatedClosable = $false
@@ -472,7 +459,7 @@ try {
         if ($environments -ge 2) { Ok "percobaan ulang membuat lingkungan WebView2 baru ($environments lingkungan untuk $failures kegagalan)" }
         else { Fail "percobaan ulang memakai lagi lingkungan WebView2 yang lama (lingkungan dibuat $environments kali, seharusnya paling sedikit 2)" }
         if (@(Get-ProcessButtonNames $navigated) -contains "Coba lagi") { Fail "pesan 'Coba lagi' tampil walau jatah coba-lagi-sendiri belum habis (langkah 8c)" }
-        if ((Get-Title $navigated) -notlike "*$trialTitle*") { Fail "judul sesudah permintaan halaman dicoba lagi bukan staging: '$(Get-Title $navigated)'" }
+        if ((Get-Title $navigated) -notlike "*$testTitle*") { Fail "judul sesudah permintaan halaman dicoba lagi bukan staging: '$(Get-Title $navigated)'" }
     } else {
         Fail "permintaan halaman digagalkan sekali: jendela tidak berhasil memuat halaman dalam 120 detik (judul: '$(Get-Title $navigated)', hidup: $(-not $navigated.HasExited), tombol: $(@(Get-ProcessButtonNames $navigated) -join ' | '))$(Get-PageFailureNote)"
     }
@@ -486,7 +473,7 @@ try {
     # Microsoft, pemasang dijalankan dengan "/silent /install", kode keluar dicatat), bukan pemasangan
     # dari keadaan kosong. Kode keluar dan lamanya pemasang di runner dicetak sebagai catatan; yang
     # menjadi syarat lulus hanya hal yang diputuskan kode jendela sendiri.
-    Set-TestSettings @("simulate_missing_webview2=1")
+    Set-TestSettings @($staging, "simulate_missing_webview2=1")
     $mark = (Get-WindowLog).Length
     $install = Start-Window
     $skipGracefulClose = $false
@@ -542,6 +529,43 @@ try {
     if (-not $skipGracefulClose -and -not $install.HasExited) { Close-Gracefully $install "jendela sesudah tombol pasang" }
     Stop-Everything
 
+    # ---- 10) Jendela menyalakan agen yang mati; kait copot agen (DA-31, DA-32) ----------------------
+    # Kedua program di satu folder, seperti `current\` pada pemasangan sungguhan.
+    $pair = Join-Path $env:TEMP ("gamapos-pair-" + [guid]::NewGuid().ToString("N"))
+    Copy-Item (Split-Path $exePath) $pair -Recurse
+    Copy-Item (Join-Path (Resolve-Path $AgentDir).Path "*") $pair -Recurse -Force
+    $exePath = Join-Path $pair "GamaPOS.exe"
+    $agentExe = Join-Path $pair "$agentName.exe"
+    Set-TestSettings @($staging)
+    $paired = Start-Window
+    if (Wait-Until { (Get-WindowLog) -match "agen cetak tidak hidup: dinyalakan" } 30) { Ok "jendela menyalakan agen yang mati" }
+    else { Fail "jendela tidak mencatat menyalakan agen" }
+    $script:health = $null
+    [void](Wait-Until { try { $script:health = Invoke-RestMethod "http://localhost:9111/health" -TimeoutSec 5 } catch { }; $null -ne $script:health } 60)
+    if ($script:health.ok) { Ok "agen menjawab /health, versi $($script:health.agentVersion)" } else { Fail "agen yang dinyalakan jendela tidak menjawab /health" }
+    [void](Wait-Until { (Get-Title $paired) -like "*$testTitle*" } 60)
+    if (@(Get-Process -Name $agentName -ErrorAction SilentlyContinue).Count -eq 1 -and (Get-WindowProcesses).Count -eq 1) { Ok "tepat satu agen dan satu jendela" }
+    else { Fail "jumlah agen $(@(Get-Process -Name $agentName -ErrorAction SilentlyContinue).Count), jendela $((Get-WindowProcesses).Count); seharusnya 1 dan 1" }
+    # Agen berakhir selagi jendela terbuka (seperti "Keluar" dari ikon dekat jam): tetap mati.
+    Get-Process -Name $agentName -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Kill() } catch { } }
+    Start-Sleep -Seconds 15
+    if (@(Get-Process -Name $agentName -ErrorAction SilentlyContinue).Count -eq 0 -and -not $paired.HasExited) { Ok "agen yang diakhiri tidak dinyalakan lagi selama jendela yang sama terbuka" }
+    else { Fail "agen dinyalakan lagi oleh jendela yang sama (atau jendela berakhir)" }
+    # Kait copot: perintah yang sama dengan yang dijalankan Update.exe saat aplikasi dicopot. Seperti di
+    # sana, jendela dimatikan paksa dan proses WebView2-nya TIDAK dimatikan atau ditunggu di sini: kait
+    # sendiri yang harus menunggu sampai folder datanya bisa dihapus (SharedInstall.RemoveWindowData).
+    $runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+    if ((Get-ItemProperty $runKey -ErrorAction SilentlyContinue).GamaPrintAgent -notlike '*--autostart') { Fail "catatan nyala otomatis agen tidak ada atau tanpa --autostart sebelum kait copot" }
+    if (-not (Test-Path $userData)) { Fail "folder data jendela tidak ada sebelum kait copot" }
+    if (-not $paired.HasExited) { $paired.Kill(); [void]$paired.WaitForExit(10000) }
+    $hook = Start-Process -FilePath $agentExe -ArgumentList "--veloapp-uninstall", "1.0.0" -PassThru
+    $null = $hook.Handle
+    if (-not $hook.WaitForExit(60000)) { Fail "kait copot agen tidak berakhir dalam 60 detik"; try { $hook.Kill() } catch { } }
+    elseif ($hook.ExitCode -ne 0) { Fail "kait copot agen berakhir dengan kode $($hook.ExitCode)" }
+    if ($null -eq (Get-ItemProperty $runKey -ErrorAction SilentlyContinue).GamaPrintAgent) { Ok "kait copot membuang catatan nyala otomatis" } else { Fail "catatan nyala otomatis masih ada sesudah kait copot" }
+    if (Test-Path $userData) { Fail "folder data jendela masih ada sesudah kait copot" } else { Ok "kait copot menghapus folder data jendela" }
+    Remove-Item $pair -Recurse -Force -ErrorAction SilentlyContinue
+
     # Pengenal taskbar (AppUserModelID) harus terpasang di TIAP nyala. Jendela menulis satu baris per
     # nyala, dan "terpasang" hanya bila Windows melaporkan balik pengenal itu; yang dituntut adalah
     # jumlah baris berhasilnya = jumlah nyala (bukan sekadar tidak adanya kabar gagal, yang tetap hijau
@@ -549,7 +573,7 @@ try {
     $startLines = Get-LogCount "=== GamaPOS [0-9.]+ menyala"
     $taskbarOk = Get-LogCount "pengenal taskbar terpasang: velopack\.GamaPrintAgent"
     Write-Host "nyala proses jendela pertama: $($script:starts) dinyalakan uji, $startLines tercatat; pengenal taskbar terpasang: $taskbarOk"
-    if ($script:starts -ne 8) { Fail "uji menyalakan jendela $($script:starts) kali (seharusnya 8: langkah 1, 2, 6, 7, 8a, 8b, 8c, 9): ada langkah yang tidak berjalan" }
+    if ($script:starts -ne 8) { Fail "uji menyalakan jendela $($script:starts) kali (seharusnya 8: langkah 1, 2, 6, 8a, 8b, 8c, 9, 10): ada langkah yang tidak berjalan" }
     if ($startLines -ne $script:starts) { Fail "catatan jendela mencatat $startLines nyala, uji menyalakan $($script:starts) kali" }
     if ((Get-WindowLog) -match "pengenal taskbar tidak terpasang") { Fail "pengenal taskbar jendela tidak terpasang (ada kabar gagalnya)" }
     if ($taskbarOk -eq $script:starts -and $taskbarOk -gt 0) { Ok "pengenal taskbar jendela terpasang di tiap nyala ($taskbarOk dari $($script:starts))" }

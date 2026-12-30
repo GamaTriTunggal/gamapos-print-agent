@@ -7,6 +7,7 @@
 '   - masuk Windows: catatan nyala otomatis menjalankan agen dengan "--autostart" (AutoStart.vb);
 '   - sesudah pembaruan: Velopack menyalakan ulang agen dengan tanda VELOPACK_RESTART (kait
 '     OnRestarted), dan agen 1.6.0 ke atas juga menitipkan "--update-attempted=<versi>";
+'   - jendela yang dibuka selagi agen mati menyalakan agen dengan "--started-by-window" (DA-31);
 '   - kait pasang/copot Velopack ("--veloapp-…"): prosesnya berakhir di dalam VelopackApp.Run.
 ' Nyala pertama sesudah installer selesai (tanda VELOPACK_FIRSTRUN, kait OnFirstRun) tidak membawa
 ' argumen dan membuka jendela sekali.
@@ -28,6 +29,7 @@ Friend Enum WindowLaunchDecision
     SkipWindowNotInstalled  ' exe jendela tidak ada di folder exe agen
     SkipAutoStart           ' dinyalakan catatan nyala otomatis Windows
     SkipRestartedByUpdater  ' dinyalakan ulang Velopack sesudah (mencoba) memasang pembaruan
+    SkipStartedByWindow     ' dinyalakan jendela GamaPOS yang sudah terbuka (DA-31)
     SkipLifecycleHook       ' kait pasang/perbarui/copot Velopack
     SkipOtherArgument       ' argumen lain: bukan klik ikon
 End Enum
@@ -59,6 +61,7 @@ Friend Module WindowLaunchGate
         Dim hasArgument As Boolean = False
         Dim hasAutoStart As Boolean = False
         Dim hasAttempted As Boolean = False
+        Dim hasWindow As Boolean = False
         Dim hasHook As Boolean = False
         Dim args As String() = If(facts.CommandLineArgs, New String() {})
         For index As Integer = 1 To args.Length - 1
@@ -66,6 +69,7 @@ Friend Module WindowLaunchGate
             If arg.Length = 0 Then Continue For
             hasArgument = True
             If String.Equals(arg, AutoStartArgument, StringComparison.OrdinalIgnoreCase) Then hasAutoStart = True
+            If String.Equals(arg, SharedInstall.StartedByWindowArgument, StringComparison.OrdinalIgnoreCase) Then hasWindow = True
             If arg.StartsWith(UpdateGate.AttemptedVersionArgumentPrefix, StringComparison.OrdinalIgnoreCase) Then hasAttempted = True
             For Each prefix As String In LifecycleHookPrefixes
                 If arg.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) Then hasHook = True
@@ -74,6 +78,7 @@ Friend Module WindowLaunchGate
         If hasHook Then Return WindowLaunchDecision.SkipLifecycleHook
         If facts.RestartedByUpdater OrElse hasAttempted Then Return WindowLaunchDecision.SkipRestartedByUpdater
         If hasAutoStart Then Return WindowLaunchDecision.SkipAutoStart
+        If hasWindow Then Return WindowLaunchDecision.SkipStartedByWindow
         If hasArgument Then Return WindowLaunchDecision.SkipOtherArgument
         If facts.FirstRun Then Return WindowLaunchDecision.OpenFirstRun
         Return WindowLaunchDecision.OpenIconClick
