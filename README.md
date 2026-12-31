@@ -1,6 +1,6 @@
 # GamaPOS untuk Windows: agen cetak + jendela kasir
 
-Sejak 1.8.0 (belum dirilis) satu paket berisi DUA program: **Gama Print Agent** (program utama paket) dan **jendela
+Sejak 1.8.0 (rilis penuh 31 Des 2026) satu paket berisi DUA program: **Gama Print Agent** (program utama paket) dan **jendela
 GamaPOS** (`GamaPOS.exe`, §Jendela GamaPOS). Judul paket GamaPOS; pengenal paket tetap `GamaPrintAgent`.
 
 Gama Print Agent = program tray Windows (.NET Framework 4.8, VB.NET) di tiap PC kasir **GamaPOS** — server HTTP lokal di
@@ -324,7 +324,7 @@ Dibaca sekali saat agen menyala. Cara pakai di mesin uji: sajikan isi folder pak
 di komputer itu sendiri, isi variabelnya, lalu nyalakan ulang agen. Komputer toko tidak bisa diarahkan ke server lain
 lewat variabel ini.
 
-## Jendela GamaPOS (papan `gamapos-go-2` `board-desktop-app`; sejak 1.8.0, belum dirilis)
+## Jendela GamaPOS (papan `gamapos-go-2` `board-desktop-app`; sejak 1.8.0)
 
 `src/PosWindow/` membangun `GamaPOS.exe`: program kecil .NET Framework 4.8 yang menampilkan `https://app.gamapos.id/`
 lewat kontrol WebView2 resmi Microsoft (NuGet `Microsoft.Web.WebView2` 1.0.4402.50). Ia program kedua di paket yang sama

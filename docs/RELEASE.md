@@ -61,7 +61,8 @@ pembaruan.
   belum pernah diterbitkan.
 
 **Jalan mundur 1.8.0 (disiapkan 31 Des 2026, sebelum 1.8.0 dipromosikan).** Sama caranya: menerbitkan 1.8.1 yang berisi
-kode 1.7.0.
+kode 1.7.0. 1.8.0 rilis penuh sejak 31 Des 2026 11:45 WIB, jadi cabang 1.7.1 di atas tidak lagi menolong komputer yang
+sudah 1.8.0; yang berlaku bagian ini.
 
 - Cabang `rollback-1.8.1-old-code`, commit `2f4ad3a` di GitHub (izin pemilik 31 Des 2026). Isinya: tag `v1.7.0` +
   `<Version>` 1.8.1 (`pack.ps1` milik 1.7.0, tanpa jendela). Bukti di laptop, .NET SDK 8: build Release net48 0 peringatan
